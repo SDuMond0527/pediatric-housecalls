@@ -36,6 +36,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS co_signed_by uuid REFERENCES providers(id)` } catch {}
     try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS co_signed_by_name text` } catch {}
     try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS co_signed_at timestamptz` } catch {}
+    // self_pay_warning_acknowledged_at — the first-time-per-note
+    // dismissal flag for the self-pay warning modal. Bootstrap here so
+    // GET always returns the field, even before any PUT has created it.
+    try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS self_pay_warning_acknowledged_at timestamptz` } catch {}
     // Multi-sibling bookings share one appointment, but each kid gets
     // their own note + claim (Sara 2026-11-23). Drop the legacy UNIQUE
     // on appointment_id and replace with a partial unique on

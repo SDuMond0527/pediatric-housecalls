@@ -503,37 +503,26 @@ async function generateClaimForNote(sql: any, encounterNoteId: string, practiceI
             `
           } catch { /* log is non-fatal */ }
 
-          // Auto-send the self-pay statement — same auto-send gate as
-          // insurance ERAs, just a simpler one (no insurance_payment /
-          // denial_codes to check — self-pay never gets an ERA). Full
-          // charge is the patient's responsibility, Pam doesn't need to
-          // review. Policy change 2026-10-06 after Sara talked to Pam.
-          const spStmtId = (spRow as any)?.id as string | undefined
-          // Skip auto-send when we lost the dedup race — the other path
-          // already handled sending (or will), and sending twice is the
-          // exact bug we're preventing.
-          if (spStmtId && totalCharge > 0 && !spRaceSkip) {
-            const autoSendEnabled = String(process.env.AUTO_SEND_CLEAN_STATEMENTS ?? 'true').toLowerCase() !== 'false'
-            if (autoSendEnabled) {
-              const svcToken = process.env.INTERNAL_SERVICE_TOKEN || ''
-              const base = process.env.PORTAL_URL || 'https://phc-team.com'
-              if (svcToken) {
-                await fetch(`${base}/api/patient-statements/${spStmtId}/send`, {
-                  method: 'POST',
-                  headers: {
-                    'X-Internal-Service-Token': svcToken,
-                    'X-Practice-Id': String(stmtClaim.practice_id),
-                  },
-                }).catch(e => { console.error('[self-pay auto-send] fetch failed:', e?.message) })
-              }
-            }
-          }
+          // Policy reversal 2026-12-01: the self-pay auto-send
+          // (originally shipped 2026-10-06 to cut Pam's queue) created
+          // the Robert Lutz case — a provider typed insurance CPTs on
+          // a self-pay note, the system billed the family at insurance-
+          // gross rates, and the statement went out before anyone caught
+          // it. The draft statement is still created above so Pam has
+          // something to review and send, but auto-sending is OFF. The
+          // self-pay claim falls through to the auto-ready-for-biller
+          // block below (early return removed) so it lands on the Ready
+          // for Biller tab alongside insurance claims. Pam reviews and
+          // triggers the send manually.
+          void (spRow as any)?.id
+          void spRaceSkip
         }
       }
     } catch (e: any) {
       console.error('self-pay statement auto-gen failed (non-fatal):', e?.message)
     }
-    return { claim }
+    // Fall through to the auto-ready-for-biller block below instead of
+    // returning here. Sara 2026-12-01.
   }
 
   // ─── Auto-ready for biller (unconditional for insurance claims) ───────
@@ -956,7 +945,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const [existing] = await sql`SELECT is_signed FROM encounter_notes WHERE id = ${id}::uuid AND practice_id = ${practiceId}::uuid LIMIT 1`
       if (!existing) return res.status(404).json({ error: 'Note not found' })
 
-      const { note_type, chief_complaint, subjective, objective, assessment, plan, diagnoses, cpt_codes, photos, files, is_signed, child_id, vaccine_administrations, iv_administration, medical_history_snapshot, labs, lab_sendouts } = req.body
+      const { note_type, chief_complaint, subjective, objective, assessment, plan, diagnoses, cpt_codes, photos, files, is_signed, child_id, vaccine_administrations, iv_administration, medical_history_snapshot, labs, lab_sendouts, self_pay_warning_acknowledged_at } = req.body
 
       // Idempotent bootstrap — every PUT after this deploy ensures the
       // labs column exists so a save can never silently drop the field.
@@ -966,6 +955,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // lab_sendouts — Phase 2 usage signal for Luxor-type supplies that
       // don't go through the lab_orders table. Sara 2026-11-19.
       try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS lab_sendouts jsonb` } catch {}
+      // self_pay_warning_acknowledged_at — set the first time any
+      // provider dismisses the "self-pay patient" warning modal on this
+      // note so the modal doesn't come back on every reopen. Sara
+      // 2026-12-01.
+      try { await sql`ALTER TABLE encounter_notes ADD COLUMN IF NOT EXISTS self_pay_warning_acknowledged_at timestamptz` } catch {}
 
       const unlocking = is_signed === false
       if (existing.is_signed && !unlocking) return res.status(403).json({ error: 'Cannot edit a signed note' })
@@ -1039,6 +1033,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             labs              = COALESCE(${labs != null ? JSON.stringify(labs) : null}::jsonb, labs),
             lab_sendouts      = COALESCE(${lab_sendouts != null ? JSON.stringify(Array.isArray(lab_sendouts) ? lab_sendouts.filter((x: unknown) => typeof x === 'string') : []) : null}::jsonb, lab_sendouts),
             medical_history_snapshot = COALESCE(${medical_history_snapshot ?? null}, medical_history_snapshot),
+            self_pay_warning_acknowledged_at = COALESCE(${self_pay_warning_acknowledged_at ?? null}::timestamptz, self_pay_warning_acknowledged_at),
             child_id        = COALESCE(${child_id ?? null}::uuid, child_id),
             is_signed       = ${signing},
             signed_at       = CASE WHEN ${signing} THEN now() WHEN ${unlocking} THEN NULL ELSE signed_at END,

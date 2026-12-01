@@ -594,6 +594,22 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
   // vitals / note is being worked on. Each kid gets their own note row
   // and their own claim — see Sara 2026-11-23 build note.
   const [allKids, setAllKids] = useState<Array<{ id: string; name: string }>>([])
+  // Self-pay warning: pops up the first time anyone opens an encounter
+  // note on a self-pay patient so the provider is reminded to pick
+  // self-pay CPT codes (Selfpay, SelfStre, etc.) instead of insurance
+  // codes (99349, 87880). Dismissed per-note via the
+  // self_pay_warning_acknowledged_at column. Sara 2026-12-01 — the
+  // Robert Lutz case went out at $670 instead of the self-pay rate
+  // because the provider typed 99349 at the insurance gross charge.
+  const [isSelfPayPatient, setIsSelfPayPatient] = useState(false)
+  const [showSelfPayWarning, setShowSelfPayWarning] = useState(false)
+  const [selfPayAckSaving, setSelfPayAckSaving] = useState(false)
+  // Sign-gate: the hard block fired when the provider tries to sign a
+  // self-pay note that still has insurance-category CPTs on it. Lists
+  // the offending codes + suggested self-pay swaps. No "Sign anyway"
+  // button — the only way through is Cancel + fix the codes.
+  const [showSignBlockModal, setShowSignBlockModal] = useState(false)
+  const [signBlockRows, setSignBlockRows] = useState<Array<{ code: string; desc: string }>>([])
   const [rnIvOpen, setRnIvOpen] = useState(false)
   const [rnIvCtx, setRnIvCtx] = useState<RnIvOrderContext | null>(null)
   const [rnIvOpening, setRnIvOpening] = useState(false)
@@ -1228,6 +1244,19 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
           }
           if (child.date_of_birth) setLinkedChildDob(child.date_of_birth)
           else setLinkedChildDob(null)
+
+          // Self-pay detection — match any variation of the string
+          // "self-pay" / "self pay" / "selfpay". Mirrors the server
+          // resolvePayer logic so the warning and the actual payer
+          // assignment agree.
+          const isSelfPay = /self[\s-]*pay/i.test(String((child as any).insurance_provider ?? ''))
+          setIsSelfPayPatient(isSelfPay)
+          // Show the warning only when the patient is self-pay AND the
+          // note hasn't been ack'd yet. If there's no note row yet
+          // (fresh unsaved draft), ack is definitionally null → show it.
+          const alreadyAcked = !!(note as any)?.self_pay_warning_acknowledged_at
+          if (isSelfPay && !alreadyAcked) setShowSelfPayWarning(true)
+          else setShowSelfPayWarning(false)
         }
       }
       setLoading(false)
@@ -1432,9 +1461,54 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
     return errors
   }
 
+  async function acknowledgeSelfPayWarning() {
+    setSelfPayAckSaving(true)
+    try {
+      let idToAck = noteId
+      if (!idToAck) {
+        // Create a draft so we have a row to write the ack onto, then
+        // adopt its id. Minimal body — just enough for the create to
+        // succeed; downstream saves will fill in the real content.
+        const draft = await createEncounterNote(buildNoteBody())
+        idToAck = draft.id
+        setNoteId(draft.id)
+      }
+      await updateEncounterNote(idToAck, { self_pay_warning_acknowledged_at: new Date().toISOString() })
+      setShowSelfPayWarning(false)
+    } catch (e: any) {
+      console.error('[self-pay warning] ack save failed:', e?.message)
+      // Even on failure, close the modal — the warning has been seen.
+      // Next reopen will show it again, which is the right behavior if
+      // the ack didn't persist.
+      setShowSelfPayWarning(false)
+    } finally {
+      setSelfPayAckSaving(false)
+    }
+  }
+
+  // Hard-block sign when a self-pay patient's note still has insurance-
+  // category CPTs. Returns the offending rows so the modal can list
+  // them with the patient name. Sara 2026-12-01 — Robert Lutz case.
+  function insuranceCodesOnSelfPayNote(): Array<{ code: string; desc: string }> {
+    if (!isSelfPayPatient) return []
+    return cptCodes
+      .filter((c: any) => String(c?.category ?? '') === 'Procedure')
+      .map((c: any) => ({ code: String(c?.code ?? ''), desc: String(c?.description ?? '') }))
+  }
+
   async function signNote() {
     setSigning(true)
     setSignError(null)
+    // Self-pay hard block — if the patient is self-pay AND there are
+    // any insurance-category CPT codes on the note, open the block
+    // modal and refuse to sign. The only way out is Cancel → fix codes.
+    const offenders = insuranceCodesOnSelfPayNote()
+    if (offenders.length > 0) {
+      setSignBlockRows(offenders)
+      setShowSignBlockModal(true)
+      setSigning(false)
+      return
+    }
     // Run the pre-sign gate BEFORE touching the DB. If anything fails,
     // show every error at once (not one-at-a-time) so the provider can
     // fix all of them in one pass.
@@ -3276,6 +3350,94 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
           </div>
         </div>
       )}
+      {/* Self-pay warning — fires once per note on first open. Dismissed
+          via the self_pay_warning_acknowledged_at column. Sara 2026-12-01. */}
+      {showSelfPayWarning && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border-l-8 border-[#DC6803] overflow-hidden">
+            <div className="px-6 py-5 border-b border-[#E8E8E4] bg-[#FEF3C7] flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#DC6803] text-white flex items-center justify-center flex-shrink-0 text-[20px] font-bold">!</div>
+              <div>
+                <div className="font-display text-[17px] font-bold text-[#78350F] uppercase tracking-wide">Self-pay patient</div>
+                <div className="text-[13px] text-[#78350F] mt-1">
+                  {linkedChildName ?? 'This patient'} is a <strong>self-pay patient</strong>. Please use self-pay CPT codes — NOT insurance codes.
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-5 text-[13px] text-[#1A1A2E] space-y-4">
+              <div>
+                Insurance codes (99349, 87880, 87812, etc.) bill at the gross charge, which can be
+                <strong> 2–3× higher</strong> than the self-pay cash rate.
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-[#1A1A2E] uppercase tracking-wider mb-2">Self-pay codes for this practice</div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[12px]">
+                  <div><strong>Selfpay</strong> — House call visit <span className="text-[#555]">($155)</span></div>
+                  <div><strong>SLFPAYVV</strong> — Virtual visit <span className="text-[#555]">($59)</span></div>
+                  <div><strong>SlfpayIV</strong> — IV fluids visit <span className="text-[#555]">($250)</span></div>
+                  <div><strong>EarPierce</strong> — Ear piercing <span className="text-[#555]">($100)</span></div>
+                  <div><strong>SelfStre</strong> — Rapid strep <span className="text-[#555]">($10)</span></div>
+                  <div><strong>SelfFluC</strong> — Flu / COVID combo <span className="text-[#555]">($35)</span></div>
+                  <div><strong>SLFUrine</strong> — Urine dipstick <span className="text-[#555]">($10)</span></div>
+                  <div><strong>SelfFluS</strong> — Flu shot <span className="text-[#555]">($39)</span></div>
+                  <div><strong>SelfNeb</strong> — Nebulizer <span className="text-[#555]">($25)</span></div>
+                  <div><strong>Selforal</strong> — Oral med admin <span className="text-[#555]">($10)</span></div>
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-[#E8E8E4] bg-[#FAFAF8] flex justify-end">
+              <Button variant="teal" onClick={acknowledgeSelfPayWarning} loading={selfPayAckSaving}>
+                I understand
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sign-time hard block — refuses to sign a self-pay note that
+          still carries insurance-category CPTs. No "Sign anyway" button.
+          Sara 2026-12-01 — hard block requested. */}
+      {showSignBlockModal && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border-l-8 border-[#991B1B] overflow-hidden">
+            <div className="px-6 py-5 border-b border-[#E8E8E4] bg-[#FCEBEB] flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#991B1B] text-white flex items-center justify-center flex-shrink-0 text-[20px] font-bold">✕</div>
+              <div>
+                <div className="font-display text-[17px] font-bold text-[#7F1D1D] uppercase tracking-wide">Can't sign — insurance codes on self-pay note</div>
+                <div className="text-[13px] text-[#7F1D1D] mt-1">
+                  {linkedChildName ?? 'This patient'} is self-pay. You have insurance-side CPT codes on the note.
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-5 text-[13px] text-[#1A1A2E] space-y-4">
+              <div>
+                These codes bill at the insurance gross charge, not the self-pay cash rate. Signing
+                as-is would send the family a bill at 2–3× the correct self-pay price.
+              </div>
+              <div>
+                <div className="text-[11px] font-bold text-[#1A1A2E] uppercase tracking-wider mb-2">Codes to swap</div>
+                <ul className="list-disc pl-5 space-y-1 text-[12.5px]">
+                  {signBlockRows.map(r => (
+                    <li key={r.code}>
+                      <strong>{r.code}</strong> — {r.desc}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="text-[12px] text-[#555] italic">
+                Remove each code from Procedures &amp; Fees and replace with its self-pay equivalent
+                (Selfpay for the visit, SelfStre / SelfFluC / SLFUrine for tests, etc.).
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-[#E8E8E4] bg-[#FAFAF8] flex justify-end">
+              <Button variant="secondary" onClick={() => setShowSignBlockModal(false)}>
+                Cancel — let me fix the codes
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* AI agent sidebar — the primary provider surface during a visit
           is this modal, not the chart (Sara 2026-11-10). Context includes
           both the appointment and the linked child so the agent can
