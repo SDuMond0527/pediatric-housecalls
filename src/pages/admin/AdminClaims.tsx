@@ -6,7 +6,7 @@ import { FileText, AlertCircle, AlertOctagon, CheckCircle, XCircle, Clock, Send,
 import { Button } from '../../components/ui/Button'
 import { getClaims, generateClaim, submitClaim, testClaim, updateClaim, deleteClaim, getFeeSchedule, markClaimReadyForBiller, unmarkClaimReadyForBiller, testStediEraSync, backfillStediCas, backfillStediCasForce, refetchKnownEras, inspectUnmatchedEras, attach277X12, download277X12, getClaimActivity, addClaimActivity, resolveRework, resolveReworkWithStatement, getProviders, sendBillerQuestion, providerUpdateChild, writeOffClaim, downloadEncounterNoteHtml, downloadClaim1500Pdf, downloadClaimEraPdf, reopenClaim, fixResubmitClaim, uploadClaimAttachment, deleteClaimAttachment, getClaimAttachments, sweepStuck277s, forceClaimStatus, refreshClaimInsuranceFromChart, checkClaimStatus, type WriteOffReason, type ClaimActivityEntry, type PayerStatusBucket } from '../../lib/api'
 import { PostPaymentModal } from '../../components/PostPaymentModal'
-import { detectErraOutcome } from '../../lib/carcCodes'
+import { detectErraOutcome, CARC_CODES, RARC_CODES } from '../../lib/carcCodes'
 import { scrubClaim, getFilingBadge, type ScrubResult } from '../../lib/claimScrubber'
 import { ChartNumberPill } from '../../components/ChartNumberPill'
 import { Ban } from 'lucide-react'
@@ -1924,6 +1924,90 @@ export function AdminClaims() {
                                       className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-white/70 border border-current/30 hover:bg-white font-medium">
                                       View 277 in Stedi <ExternalLink size={10} />
                                     </a>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })()}
+                        {/* ERA denial banner — rendered when the payer sent
+                            an 835 with actionable CARC codes. Previously
+                            denial_codes was only used as a logic gate for
+                            the Fix+Resubmit button; Sara saw no reason
+                            text on rework cards (Shayla Cobb case,
+                            2026-12-01). Shows the group+reason codes with
+                            their human-readable descriptions from
+                            CARC_CODES, plus any RARC remark codes that
+                            accompanied them. Hides pure patient-resp (PR)
+                            entries so this isn't noisy on clean adjudications.
+                            Contractual-only CO rows (CO-45/97/24/131/137)
+                            are suppressed too — those aren't denials. */}
+                        {(() => {
+                          const denials: any[] = Array.isArray(c.denial_codes) ? c.denial_codes : []
+                          const CONTRACTUAL = new Set(['45','97','24','131','137'])
+                          const actionable = denials.filter((d: any) => {
+                            const grp = String(d?.group_code ?? '')
+                            const code = String(d?.reason_code ?? '')
+                            if (grp === 'PR') return false
+                            if (grp === 'CO' && CONTRACTUAL.has(code)) return false
+                            return true
+                          })
+                          if (actionable.length === 0) return null
+                          const remarks: string[] = Array.isArray(c.remark_codes)
+                            ? c.remark_codes.filter((x: unknown): x is string => typeof x === 'string')
+                            : []
+                          return (
+                            <div className="rounded-xl border-2 border-[#F2B5B5] bg-[#FCEBEB] px-4 py-3">
+                              <div className="flex items-start gap-3 text-[#7F1D1D]">
+                                <AlertOctagon size={18} className="flex-shrink-0 mt-0.5" />
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-[13px] font-semibold uppercase tracking-wide">
+                                    Denied by {c.payer_name || 'payer'} on the ERA
+                                  </div>
+                                  <div className="text-[12px] mt-0.5 opacity-90">
+                                    {c.era_received_at ? `ERA received ${fmtDate(c.era_received_at)}. ` : ''}
+                                    These CARC codes were sent by the payer with the remittance advice.
+                                  </div>
+                                  <ul className="mt-2 space-y-1.5 text-[12px]">
+                                    {actionable.map((d: any, i: number) => {
+                                      const grp = String(d?.group_code ?? '')
+                                      const code = String(d?.reason_code ?? '')
+                                      const amt = Number(d?.amount ?? 0)
+                                      const desc = CARC_CODES[code]?.description ?? '(no human-readable description on file for this CARC — check the ERA PDF or payer portal)'
+                                      return (
+                                        <li key={`${grp}-${code}-${i}`} className="flex items-start gap-2">
+                                          <span className="mt-0.5 flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-white/70 border border-current/20">
+                                            {grp}-{code}
+                                          </span>
+                                          <span className="flex-1 whitespace-pre-wrap">
+                                            {desc}
+                                            {amt > 0 && <span className="text-[#555] ml-1">(${amt.toFixed(2)})</span>}
+                                          </span>
+                                        </li>
+                                      )
+                                    })}
+                                  </ul>
+                                  {remarks.length > 0 && (
+                                    <>
+                                      <div className="text-[11px] font-semibold uppercase tracking-wide mt-3 opacity-80">Remark codes</div>
+                                      <ul className="mt-1 space-y-1 text-[12px]">
+                                        {remarks.map((rm, i) => (
+                                          <li key={`rarc-${rm}-${i}`} className="flex items-start gap-2">
+                                            <span className="mt-0.5 flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-white/70 border border-current/20">
+                                              {rm}
+                                            </span>
+                                            <span className="flex-1">{RARC_CODES[rm] ?? '(no description on file)'}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </>
+                                  )}
+                                  <div className="mt-3 flex gap-2 flex-wrap">
+                                    <button
+                                      onClick={() => downloadClaimEraPdf(c.id).catch(e => alert(e?.message ?? 'Failed to download ERA PDF'))}
+                                      className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-white/70 border border-current/30 hover:bg-white font-medium">
+                                      <Download size={11} /> Download ERA PDF
+                                    </button>
                                   </div>
                                 </div>
                               </div>
