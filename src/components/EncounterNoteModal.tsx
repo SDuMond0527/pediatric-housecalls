@@ -1473,6 +1473,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
         idToAck = draft.id
         setNoteId(draft.id)
       }
+      if (!idToAck) throw new Error('Could not resolve note id to save the acknowledgement')
       await updateEncounterNote(idToAck, { self_pay_warning_acknowledged_at: new Date().toISOString() })
       setShowSelfPayWarning(false)
     } catch (e: any) {
