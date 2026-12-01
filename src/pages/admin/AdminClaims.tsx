@@ -1931,28 +1931,20 @@ export function AdminClaims() {
                           )
                         })()}
                         {/* ERA denial banner — rendered when the payer sent
-                            an 835 with actionable CARC codes. Previously
-                            denial_codes was only used as a logic gate for
-                            the Fix+Resubmit button; Sara saw no reason
-                            text on rework cards (Shayla Cobb case,
-                            2026-12-01). Shows the group+reason codes with
-                            their human-readable descriptions from
-                            CARC_CODES, plus any RARC remark codes that
-                            accompanied them. Hides pure patient-resp (PR)
-                            entries so this isn't noisy on clean adjudications.
-                            Contractual-only CO rows (CO-45/97/24/131/137)
-                            are suppressed too — those aren't denials. */}
+                            an 835 with ANY CARC codes attached to a claim
+                            on the Rework tab. Previously denial_codes was
+                            only used as a logic gate for the Fix+Resubmit
+                            button; Sara saw no reason text on rework
+                            cards. First pass (2026-12-01) filtered out
+                            contractual / patient-resp as "non-actionable"
+                            — but if the claim landed in rework anyway,
+                            that filter hid exactly the codes the biller
+                            needed to see. Rule now: on Rework, show them
+                            all. Sara 2026-12-01 (revision). */}
                         {(() => {
                           const denials: any[] = Array.isArray(c.denial_codes) ? c.denial_codes : []
-                          const CONTRACTUAL = new Set(['45','97','24','131','137'])
-                          const actionable = denials.filter((d: any) => {
-                            const grp = String(d?.group_code ?? '')
-                            const code = String(d?.reason_code ?? '')
-                            if (grp === 'PR') return false
-                            if (grp === 'CO' && CONTRACTUAL.has(code)) return false
-                            return true
-                          })
-                          if (actionable.length === 0) return null
+                          if (denials.length === 0) return null
+                          const actionable = denials
                           const remarks: string[] = Array.isArray(c.remark_codes)
                             ? c.remark_codes.filter((x: unknown): x is string => typeof x === 'string')
                             : []
