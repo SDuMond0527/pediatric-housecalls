@@ -2882,16 +2882,16 @@ export function BookVisit() {
                   We're always expanding — join our waitlist and we'll contact you as soon as we have a provider in your area.
                 </p>
               </div>
-              <button onClick={submitWaitlist} disabled={waitlistSubmitting || !(booking.phone || (family as any)?.phone)}
+              {/* Open the modal where the parent picks a preferred-time
+                  window etc. Submitting directly from here would fire the
+                  "please choose a time window" alert before they've even
+                  seen the dropdown. Sara 2026-12-01. */}
+              <button onClick={() => { setWaitlistError(null); setWaitlistOpen(true) }}
+                disabled={waitlistSubmitting || !(booking.phone || (family as any)?.phone)}
                 title={!(booking.phone || (family as any)?.phone) ? 'Add a phone number to your profile before joining the waitlist' : undefined}
                 className="w-full py-2.5 bg-[#EF9F27] text-white rounded-xl text-[13px] font-semibold hover:bg-[#BA7517] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                {waitlistSubmitting ? 'Adding you to the waitlist…' : 'Join the waitlist'}
+                Join the waitlist
               </button>
-              {waitlistError && (
-                <div className="mt-2 p-3 rounded-lg bg-[#FCEBEB] text-[13px] text-[#791F1F]">
-                  {waitlistError}
-                </div>
-              )}
               {!(booking.phone || (family as any)?.phone) && (
                 <p className="text-[12px] text-[#633806] leading-relaxed">
                   You need a mobile phone number on your family profile before you can join the waitlist. <Link to="/family/dashboard" className="underline font-medium">Add one on your dashboard</Link> and come back.
@@ -3172,16 +3172,15 @@ export function BookVisit() {
                         We'll reach out as soon as a spot opens up on your preferred date.
                       </p>
                     </div>
-                    <button onClick={submitWaitlist} disabled={waitlistSubmitting || !(booking.phone || (family as any)?.phone)}
+                    {/* Same fix as the other inline Join button — open
+                        the modal, let the parent fill in the time-window
+                        there. Sara 2026-12-01. */}
+                    <button onClick={() => { setWaitlistError(null); setWaitlistOpen(true) }}
+                      disabled={waitlistSubmitting || !(booking.phone || (family as any)?.phone)}
                       title={!(booking.phone || (family as any)?.phone) ? 'Add a phone number to your profile before joining the waitlist' : undefined}
                       className="mt-auto w-full py-2.5 bg-[#EF9F27] text-white rounded-xl text-[13px] font-semibold hover:bg-[#BA7517] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                      {waitlistSubmitting ? 'Adding you to the waitlist…' : 'Join the waitlist'}
+                      Join the waitlist
                     </button>
-                    {waitlistError && (
-                      <div className="mt-2 p-3 rounded-lg bg-[#FCEBEB] text-[13px] text-[#791F1F]">
-                        {waitlistError}
-                      </div>
-                    )}
                     {!(booking.phone || (family as any)?.phone) && (
                       <p className="mt-2 text-[12px] text-[#633806] leading-relaxed">
                         You need a mobile phone number on your family profile before you can join the waitlist. <Link to="/family/dashboard" className="underline font-medium">Add one on your dashboard</Link> and come back.
