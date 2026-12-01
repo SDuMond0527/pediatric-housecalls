@@ -1454,6 +1454,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: `Line(s) ${codes} have a $0 charge. Set a valid charge amount before submitting.` })
       }
 
+      // Manual override — Sara 2026-12-01. Biller can override the
+      // eligibility block when they have external evidence that the
+      // member really is covered (patient called the payer, portal
+      // shows active, etc.). The server logs who overrode so the audit
+      // trail exists; the eligibility API call is skipped entirely to
+      // avoid noise.
+      const overrideEligibility = !!(fields as any)?.override_eligibility
+      const overrideEligibilityReason = String((fields as any)?.override_eligibility_reason ?? '').trim()
+      if (overrideEligibility) {
+        try {
+          const [whoOv] = await sql`SELECT name FROM providers WHERE cognito_sub = ${sub} LIMIT 1`
+          const whoOvName = (whoOv as any)?.name ?? 'Biller'
+          await sql`
+            INSERT INTO claim_activity_log (claim_id, created_by_name, kind, body)
+            VALUES (${id}::uuid, ${whoOvName}, 'eligibility_override',
+                   ${`Pre-submit eligibility check overridden by ${whoOvName}.${overrideEligibilityReason ? ' Reason: ' + overrideEligibilityReason : ''}`})`
+        } catch {}
+      }
+
       // Auto-eligibility pre-submit check. Stage 1 billing agent — Sara
       // 2026-11-09 decision: run eligibility automatically on every claim
       // and hold any that fail. Only fires on live submits (not tests),
@@ -1462,7 +1481,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // the submit and queue a review_queue_item for Sara. Any other
       // outcome (active, ambiguous, infrastructure error) → proceed.
       // Infrastructure glitches should never block billing.
-      if (!testMode && claim.payer_id !== 'PP' && claim.child_id) {
+      // Biller override skips this block entirely (see above).
+      if (!testMode && !overrideEligibility && claim.payer_id !== 'PP' && claim.child_id) {
         try {
           const protocol = String(req.headers['x-forwarded-proto'] ?? 'https')
           const host = String(req.headers.host ?? process.env.VERCEL_URL ?? '')
@@ -1542,6 +1562,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 return res.status(400).json({
                   error: `Eligibility check reports ${claim.payer_name ?? 'payer'} member not active for this patient. Claim was NOT sent. See Billing agent → Review queue.`,
                   eligibility: elig,
+                  // Client reads these to render a "Submit anyway" override
+                  // modal with its own reason-note field. Sara 2026-12-01.
+                  eligibility_blocked: true,
+                  override_allowed: true,
                 })
               }
             }

@@ -530,6 +530,12 @@ export function AdminClaims() {
   // a submit because of a CPT-pair conflict. Soft warnings allow
   // "Submit anyway"; hard errors (modifier_indicator=0) do not.
   // Sara 2026-11-11.
+  const [eligibilityOverrideModal, setEligibilityOverrideModal] = useState<{
+    claimId: string
+    message: string
+    eligibility?: any
+  } | null>(null)
+  const [eligOverrideNote, setEligOverrideNote] = useState('')
   const [ncciModal, setNcciModal] = useState<{
     claimId: string
     violations: Array<{
@@ -671,12 +677,25 @@ export function AdminClaims() {
   }
 
   // Internal: actual submit after any scrubber errors/warnings cleared.
-  async function performSubmit(claimId: string, opts: { forceSubmit?: boolean } = {}) {
+  async function performSubmit(claimId: string, opts: { forceSubmit?: boolean; overrideEligibility?: boolean; overrideEligibilityReason?: string } = {}) {
     setSubmitting(claimId)
     try {
       await submitClaim(claimId, opts)
       await load()
     } catch (e: any) {
+      // Eligibility-block override path — server returned 400 because
+      // the pre-submit eligibility check reported the member not active.
+      // Open the override modal so the biller can Submit anyway with a
+      // reason. Sara 2026-12-01.
+      if (e.eligibility_blocked && e.override_allowed) {
+        setEligibilityOverrideModal({
+          claimId,
+          message: e.message || 'Eligibility check reported member not active.',
+          eligibility: e.eligibility,
+        })
+        await load()
+        return
+      }
       // NCCI PTP bundling violation path. Server returns ncci_violations
       // when a CPT pair conflicts with a CMS edit. Route to the
       // dedicated modal so Pam sees the specific pair + suggestion
@@ -3749,6 +3768,61 @@ export function AdminClaims() {
                   className="px-3 py-2 text-[13px] bg-[#7F77DD] text-white rounded-md hover:bg-[#6C64C8] font-medium"
                 >I know — submit anyway</button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Eligibility-block override modal — biller saw the pre-submit
+          eligibility check reported member not active, but has external
+          evidence (patient called the payer, portal shows active, etc.)
+          and wants to submit anyway. Captures a required reason so the
+          audit trail shows why. Sara 2026-12-01. */}
+      {eligibilityOverrideModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => { setEligibilityOverrideModal(null); setEligOverrideNote('') }}>
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg p-6" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="text-[16px] font-semibold text-[#1A1A2E]">Eligibility check failed</h3>
+                <p className="text-[12px] text-[#555] mt-0.5">Submit to insurance anyway?</p>
+              </div>
+              <button onClick={() => { setEligibilityOverrideModal(null); setEligOverrideNote('') }} className="text-neutral-500 hover:text-neutral-900">
+                <XCircle size={20} />
+              </button>
+            </div>
+            <div className="bg-[#FEF3C7] border border-[#F7D06A] rounded-lg px-3 py-2.5 text-[12.5px] text-[#78350F] mb-4">
+              {eligibilityOverrideModal.message}
+            </div>
+            <div className="mb-4">
+              <label className="text-[11px] font-semibold text-[#555] uppercase tracking-wider block mb-1">
+                Why are you overriding? <span className="text-[#991B1B]">(required — audit trail)</span>
+              </label>
+              <textarea
+                className="w-full px-2.5 py-1.5 border border-[#E8E8E4] rounded-lg text-[13px] outline-none focus:border-[#7F77DD] bg-white min-h-[70px]"
+                value={eligOverrideNote}
+                onChange={e => setEligOverrideNote(e.target.value)}
+                placeholder="e.g. Patient called BCBS this morning — policy is active, Stedi cache stale. Member verified XYZ123." />
+              <div className="text-[10px] text-[#555] mt-1 text-right">
+                {eligOverrideNote.trim().length} / 20 min
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => { setEligibilityOverrideModal(null); setEligOverrideNote('') }}>
+                Cancel
+              </Button>
+              <Button
+                variant="teal"
+                size="sm"
+                disabled={eligOverrideNote.trim().length < 20}
+                onClick={async () => {
+                  const target = eligibilityOverrideModal
+                  const note = eligOverrideNote.trim()
+                  setEligibilityOverrideModal(null)
+                  setEligOverrideNote('')
+                  await performSubmit(target.claimId, { overrideEligibility: true, overrideEligibilityReason: note })
+                }}>
+                Override and submit
+              </Button>
             </div>
           </div>
         </div>

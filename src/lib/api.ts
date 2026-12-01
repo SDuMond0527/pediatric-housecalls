@@ -1325,12 +1325,17 @@ export const getClaim = (id: string) =>
 export const updateClaim = (id: string, body: Record<string, unknown>) =>
   apiFetch<any>(`/api/claims/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 
-export async function submitClaim(id: string, opts: { forceSubmit?: boolean } = {}) {
+export async function submitClaim(id: string, opts: { forceSubmit?: boolean; overrideEligibility?: boolean; overrideEligibilityReason?: string } = {}) {
   const headers = await authHeaders()
   const res = await fetch(`/api/claims/${id}`, {
     method: 'PUT',
     headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'submit', force_submit: !!opts.forceSubmit }),
+    body: JSON.stringify({
+      action: 'submit',
+      force_submit: !!opts.forceSubmit,
+      override_eligibility: !!opts.overrideEligibility,
+      ...(opts.overrideEligibilityReason ? { override_eligibility_reason: opts.overrideEligibilityReason } : {}),
+    }),
   })
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }))
@@ -1344,6 +1349,12 @@ export async function submitClaim(id: string, opts: { forceSubmit?: boolean } = 
     // Sara 2026-11-11.
     err.ncci_violations = body.ncci_violations
     err.force_submit_allowed = body.force_submit_allowed
+    // Eligibility-block override. When body.eligibility_blocked is true,
+    // the client routes to a dedicated modal with "Submit anyway" +
+    // reason textarea. Sara 2026-12-01.
+    err.eligibility = body.eligibility
+    err.eligibility_blocked = body.eligibility_blocked
+    err.override_allowed = body.override_allowed
     throw err
   }
   return res.status === 204 ? undefined : res.json()
