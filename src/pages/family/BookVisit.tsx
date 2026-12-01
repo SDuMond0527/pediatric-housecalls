@@ -1388,6 +1388,11 @@ export function BookVisit() {
     noteParts.push(`Email: ${family.email}`)
     if (effectivePhone) noteParts.push(`Phone: ${effectivePhone}`)
     if (patientNames)   noteParts.push(`Patient: ${patientNames}`)
+    // DOB in the notes payload so the admin waitlist card renders it
+    // via noteMap['DOB'] when the child-record join hasn't resolved yet
+    // (e.g., brand-new family where the child row was just created).
+    // Sara 2026-12-01.
+    if (primaryIntake?.dateOfBirth) noteParts.push(`DOB: ${primaryIntake.dateOfBirth}`)
     if (booking.visitAddress) noteParts.push(`Address: ${booking.visitAddress}`)
     if (primaryIntake?.chiefComplaint) noteParts.push(`Complaint: ${primaryIntake.chiefComplaint}`)
     if (booking.date) noteParts.push(`Requested date: ${booking.date}`)
@@ -1399,6 +1404,11 @@ export function BookVisit() {
     // seeing an "error code."
     const waitlistEntry = await familyCreateWaitlistEntry({
       family_id: family.id,
+      // Pass the selected child_ids so the admin waitlist card can
+      // JOIN directly to the child record for DOB / allergies / etc.
+      // instead of falling back to a name-search that may not resolve
+      // on brand-new families. Sara 2026-12-01.
+      child_ids: booking.selectedChildIds,
       visit_type: booking.visitType || null,
       zip: booking.zip,
       state: booking.state || null,
