@@ -1021,9 +1021,9 @@ export function PatientStatementModal({ claim, onClose, onSent }: Props) {
                 loading={sending}
                 disabled={!canSend}
                 onClick={handleSend}
-                title={!canSend ? 'Add an email or phone number to send' : undefined}
+                title={!canSend ? 'Add an email or phone number to send' : 'Email + SMS the statement to the family. Draft stays as-is until this click.'}
               >
-                Generate &amp; Send Statement
+                Send to family
               </Button>
             )}
 
@@ -1043,10 +1043,15 @@ export function PatientStatementModal({ claim, onClose, onSent }: Props) {
               </Button>
             )}
 
-            {/* Biller manual "Record payment" — shown for sent (unpaid)
-                statements. Hidden while the record-payment inline form
-                is open (its own Save/Cancel controls take over). */}
-            {isSent && !editing && !recordingPayment && !writingOff && (
+            {/* Biller manual "Record payment" — shown for any unpaid
+                statement (draft OR sent). Pam uses this when the family
+                paid in person / Venmo / cash before the statement went
+                out, or after it did. Hidden on paid, voided, or while
+                the inline record-payment form is open. Sara 2026-12-02:
+                opened to drafts so she can log payment without sending.
+                The server endpoint already accepts drafts; this was
+                only a UI gate. */}
+            {statement && statement.status !== 'paid' && !editing && !recordingPayment && !writingOff && (
               <Button variant="teal" size="sm" onClick={openRecordPayment}>
                 Record payment
               </Button>
