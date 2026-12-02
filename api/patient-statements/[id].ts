@@ -82,6 +82,61 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       WHERE id = ${statementId} AND practice_id = ${practiceId}::uuid
       RETURNING *
     `
+
+    // Self-pay mirror: for self-pay claims, the statement IS the bill of
+    // record — there's no payer, so claim.cpt_codes / total_charge serve
+    // no other purpose than internal accounting and should match what
+    // Pam saw and sent. Insurance claims are left alone (claim records
+    // what went to the payer and must stay immutable after submission).
+    // Kylie Carpenter 2026-12-02: Pam edited statement CPTs from 99348
+    // → Slf Pay Visit; claim still showed 99348 $325 on the patient
+    // chart billing log until a backfill.
+    if (cpt_codes != null) {
+      try {
+        const [claim] = await sql`
+          SELECT id, payer_id, payer_name FROM claims
+          WHERE id = ${updated.claim_id}::uuid AND practice_id = ${practiceId}::uuid
+          LIMIT 1
+        `
+        if (claim) {
+          const isSelfPayClaim = claim.payer_id === 'PP' ||
+            /self[\s-]*pay/i.test(String(claim.payer_name ?? ''))
+          if (isSelfPayClaim) {
+            const codes: any[] = Array.isArray(cpt_codes) ? cpt_codes.map((c: any) => ({ ...c })) : []
+            const missingCat = Array.from(new Set(
+              codes.filter((c: any) => !c?.category).map((c: any) => String(c?.code ?? '')).filter(Boolean)
+            ))
+            if (missingCat.length > 0) {
+              const scheduleRows = await sql`
+                SELECT code, category FROM fee_schedule
+                WHERE practice_id = ${practiceId}::uuid AND code = ANY(${missingCat}::text[])
+              `
+              const catByCode = new Map((scheduleRows as any[]).map((r: any) => [String(r.code), r.category]))
+              for (const c of codes) {
+                if (!c.category && catByCode.has(String(c.code))) {
+                  c.category = catByCode.get(String(c.code))
+                }
+              }
+            }
+            const newTotal = codes.reduce((sum, c: any) => {
+              const charge = parseFloat(String(c?.charge_amount ?? 0)) || 0
+              const units  = parseInt(String(c?.units ?? 1), 10) || 1
+              return sum + charge * units
+            }, 0)
+            await sql`
+              UPDATE claims
+              SET cpt_codes    = ${JSON.stringify(codes)}::jsonb,
+                  total_charge = ${newTotal.toFixed(2)},
+                  updated_at   = NOW()
+              WHERE id = ${claim.id}::uuid AND practice_id = ${practiceId}::uuid
+            `
+          }
+        }
+      } catch (mirrorErr: any) {
+        console.error('[patient-statements PATCH] self-pay claim mirror failed (non-fatal):', mirrorErr?.message)
+      }
+    }
+
     return res.status(200).json(updated)
   } catch (e: any) {
     console.error('patient-statements [id] error:', e)

@@ -156,6 +156,58 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         throw e
       }
+
+      // Self-pay mirror: see api/patient-statements/[id].ts PATCH for the
+      // full comment. Keeps claim.cpt_codes / total_charge in lockstep with
+      // the statement for self-pay claims, where the claim is just an
+      // accounting stub. No-op for insurance claims. Kylie Carpenter
+      // 2026-12-02.
+      if (claim_id && cpt_codes != null) {
+        try {
+          const [claim] = await sql`
+            SELECT id, payer_id, payer_name FROM claims
+            WHERE id = ${claim_id} AND practice_id = ${practiceId}::uuid
+            LIMIT 1
+          `
+          if (claim) {
+            const isSelfPayClaim = claim.payer_id === 'PP' ||
+              /self[\s-]*pay/i.test(String(claim.payer_name ?? ''))
+            if (isSelfPayClaim) {
+              const codes: any[] = Array.isArray(cpt_codes) ? cpt_codes.map((c: any) => ({ ...c })) : []
+              const missingCat = Array.from(new Set(
+                codes.filter((c: any) => !c?.category).map((c: any) => String(c?.code ?? '')).filter(Boolean)
+              ))
+              if (missingCat.length > 0) {
+                const scheduleRows = await sql`
+                  SELECT code, category FROM fee_schedule
+                  WHERE practice_id = ${practiceId}::uuid AND code = ANY(${missingCat}::text[])
+                `
+                const catByCode = new Map((scheduleRows as any[]).map((r: any) => [String(r.code), r.category]))
+                for (const c of codes) {
+                  if (!c.category && catByCode.has(String(c.code))) {
+                    c.category = catByCode.get(String(c.code))
+                  }
+                }
+              }
+              const newTotal = codes.reduce((sum, c: any) => {
+                const charge = parseFloat(String(c?.charge_amount ?? 0)) || 0
+                const units  = parseInt(String(c?.units ?? 1), 10) || 1
+                return sum + charge * units
+              }, 0)
+              await sql`
+                UPDATE claims
+                SET cpt_codes    = ${JSON.stringify(codes)}::jsonb,
+                    total_charge = ${newTotal.toFixed(2)},
+                    updated_at   = NOW()
+                WHERE id = ${claim.id}::uuid AND practice_id = ${practiceId}::uuid
+              `
+            }
+          }
+        } catch (mirrorErr: any) {
+          console.error('[patient-statements POST] self-pay claim mirror failed (non-fatal):', mirrorErr?.message)
+        }
+      }
+
       return res.status(201).json(row)
     }
 
