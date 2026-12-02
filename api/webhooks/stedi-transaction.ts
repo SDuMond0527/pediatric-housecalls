@@ -213,13 +213,10 @@ async function ensureStatementForClaim(
   const email = claim.parent_email ?? claim.family_email ?? null
   const phone = claim.parent_phone ?? claim.family_phone ?? null
 
-  // Auto-paid shortcut: when the insurance paid >$0 AND the patient owes
-  // nothing (every CAS bucket is 0), there's no action for Pam to take —
-  // the claim is settled. Create the statement as 'paid' instead of
-  // 'draft' so Pam's queue only shows statements that actually need her.
-  // Keep in sync with the parallel helper in api/admin/refetch-known-eras.ts
-  // and api/cron/stedi-era-poll.ts. Sara 2026-10-06.
-  const autoPaid = patientResp === 0 && (insurancePayment ?? 0) > 0
+  // Every ERA-triggered statement now creates as 'draft'. Auto-paid
+  // shortcut removed 2026-12-02 per Sara: Pam reviews everything before
+  // it leaves the practice, even insurance-paid-in-full cases. Mirrored
+  // in api/admin/refetch-known-eras.ts and api/cron/stedi-era-poll.ts.
 
   // Dedup-race protection: the partial unique index
   // patient_statements_claim_active_unique (installed via
@@ -250,7 +247,7 @@ async function ensureStatementForClaim(
         ${amountBilled}, ${insurancePayment}, ${cas.contractual_adjustment},
         ${cas.patient_copay}, ${cas.patient_deductible}, ${cas.patient_coinsurance}, ${cas.patient_non_covered},
         ${remaining}, 0, ${patientResp}, ${String(patientResp)},
-        ${autoPaid ? 'paid' : 'draft'}, ${autoPaid ? new Date() : null}, NOW(), NOW()
+        'draft', NULL, NOW(), NOW()
       )
       RETURNING id
     `
@@ -265,60 +262,11 @@ async function ensureStatementForClaim(
     throw e
   }
   const stmtId = row?.id as string
-  // ── Auto-send clean statements (Sara 2026-10-06, revised) ───────────
-  // When patient owes AND the ERA adjudication is CLEAN (nothing beyond
-  // contractual write-offs CO-45/97/24/131/137 and normal patient-resp
-  // PR-* entries), fire the existing send endpoint internally. Block
-  // on actual denials (CO-16/50/96/109 etc.) and documentation-needed
-  // CARCs (CO-17/19/20/107/226/227/251/252) — those need Pam's eyes.
-  // Does NOT require insurance_payment > 0 — a visit where insurance
-  // paid $0 because deductible wasn't met is still a clean adjudication
-  // and the patient legitimately owes the full non-contractual portion.
-  // Mirrors parallel copies in refetch-known-eras.ts and
-  // cron/stedi-era-poll.ts — keep in sync.
-  if (stmtId && !autoPaid && patientResp > 0) {
-    const autoSendEnabled = String(process.env.AUTO_SEND_CLEAN_STATEMENTS ?? 'true').toLowerCase() !== 'false'
-    if (autoSendEnabled) {
-      try {
-        const [cs] = await sql`SELECT denial_codes FROM claims WHERE id = ${claimId}::uuid LIMIT 1`
-        const denials = Array.isArray((cs as any)?.denial_codes) ? (cs as any).denial_codes : []
-        // Classify CARC entries. CO-45/97/24/131/137 are contractual
-        // write-offs (not denials). PR-* are patient responsibility
-        // (deductible/coins/copay — normal, not denials). CO-17/19/20/
-        // 107/226/227/251/252 are documentation-needed (block). Any
-        // other CO/OA/PI code = actionable denial (block). Mirrors
-        // detectErraOutcome in src/lib/carcCodes.ts. Sara 2026-10-06
-        // — fix for Wade Knight / Baylus Browder which had CO-45 + PR-1
-        // (totally clean deductible case) being wrongly treated as a
-        // denial by the old `.length > 0` gate.
-        const CONTRACTUAL_CO = new Set(['45', '97', '24', '131', '137'])
-        const DOCS_CO = new Set(['17', '19', '20', '107', '226', '227', '251', '252'])
-        const isClean = denials.every((c: any) => {
-          const group  = String(c?.group_code ?? '').toUpperCase()
-          const reason = String(c?.reason_code ?? '')
-          if (group === 'PR') return true
-          if (group === 'CO') return CONTRACTUAL_CO.has(reason) && !DOCS_CO.has(reason)
-          if (group === 'OA' || group === 'PI') return CONTRACTUAL_CO.has(reason)
-          return false
-        })
-        if (isClean) {
-          const svcToken = process.env.INTERNAL_SERVICE_TOKEN || ''
-          const base = process.env.PORTAL_URL || 'https://phc-team.com'
-          if (svcToken) {
-            await fetch(`${base}/api/patient-statements/${stmtId}/send`, {
-              method: 'POST',
-              headers: {
-                'X-Internal-Service-Token': svcToken,
-                'X-Practice-Id': String(claim.practice_id),
-              },
-            }).catch(e => { console.error('[auto-send statement] fetch failed:', e?.message) })
-          }
-        }
-      } catch (e: any) {
-        console.error('[auto-send statement] gate check failed:', e?.message)
-      }
-    }
-  }
+  // Auto-send removed 2026-12-02 per Sara. Every ERA-triggered statement
+  // lands as draft; Pam reviews and clicks Send manually. The clean-vs-denial
+  // classification gate used to live here (and worked — Clm171 CO-11 was
+  // correctly skipped as a denial on 2026-12-02), but Sara's policy is now
+  // "no statement leaves the practice without a human eye on it."
   return { created: true, statementId: stmtId }
 }
 

@@ -76,11 +76,10 @@ async function ensureStatementForClaim(
   const email = claim.parent_email ?? claim.family_email ?? null
   const phone = claim.parent_phone ?? claim.family_phone ?? null
 
-  // Auto-paid shortcut — insurance paid >$0 AND patient owes $0 → create
-  // statement already closed. Kept in sync with the parallel copies in
-  // api/webhooks/stedi-transaction.ts and api/cron/stedi-era-poll.ts.
-  // Sara 2026-10-06.
-  const autoPaid = patientResp === 0 && (insurancePayment ?? 0) > 0
+  // Every ERA-triggered statement now creates as 'draft'. Auto-paid
+  // shortcut removed 2026-12-02 per Sara — Pam reviews everything before
+  // it leaves the practice. Mirrors api/webhooks/stedi-transaction.ts +
+  // api/cron/stedi-era-poll.ts.
 
   // Dedup-race protection. See api/webhooks/stedi-transaction.ts for the
   // full story. Sara 2026-11-27 — Eliza Starrs case (3-way race).
@@ -104,7 +103,7 @@ async function ensureStatementForClaim(
         ${amountBilled}, ${insurancePayment}, ${cas.contractual_adjustment},
         ${cas.patient_copay}, ${cas.patient_deductible}, ${cas.patient_coinsurance}, ${cas.patient_non_covered},
         ${remaining}, 0, ${patientResp}, ${String(patientResp)},
-        ${autoPaid ? 'paid' : 'draft'}, ${autoPaid ? new Date() : null}, NOW(), NOW()
+        'draft', NULL, NOW(), NOW()
       )
       RETURNING id
     `
@@ -119,43 +118,8 @@ async function ensureStatementForClaim(
     throw e
   }
   const stmtId = row?.id as string
-  // Auto-send gate — kept in sync with webhooks/stedi-transaction.ts
-  // and cron/stedi-era-poll.ts. See comment in webhook. Sara 2026-10-06.
-  if (stmtId && !autoPaid && patientResp > 0) {
-    const autoSendEnabled = String(process.env.AUTO_SEND_CLEAN_STATEMENTS ?? 'true').toLowerCase() !== 'false'
-    if (autoSendEnabled) {
-      try {
-        const [cs] = await sql`SELECT denial_codes FROM claims WHERE id = ${claimId}::uuid LIMIT 1`
-        const denials = Array.isArray((cs as any)?.denial_codes) ? (cs as any).denial_codes : []
-        // See stedi-transaction.ts for the full comment. Clean = CO-45/
-        // 97/24/131/137 (contractual) and PR-* (patient resp) only.
-        const CONTRACTUAL_CO = new Set(['45', '97', '24', '131', '137'])
-        const isClean = denials.every((c: any) => {
-          const group  = String(c?.group_code ?? '').toUpperCase()
-          const reason = String(c?.reason_code ?? '')
-          if (group === 'PR') return true
-          if (group === 'CO') return CONTRACTUAL_CO.has(reason)
-          if (group === 'OA' || group === 'PI') return CONTRACTUAL_CO.has(reason)
-          return false
-        })
-        if (isClean) {
-          const svcToken = process.env.INTERNAL_SERVICE_TOKEN || ''
-          const base = process.env.PORTAL_URL || 'https://phc-team.com'
-          if (svcToken) {
-            await fetch(`${base}/api/patient-statements/${stmtId}/send`, {
-              method: 'POST',
-              headers: {
-                'X-Internal-Service-Token': svcToken,
-                'X-Practice-Id': String(claim.practice_id),
-              },
-            }).catch(e => { console.error('[auto-send statement] fetch failed:', e?.message) })
-          }
-        }
-      } catch (e: any) {
-        console.error('[auto-send statement] gate check failed:', e?.message)
-      }
-    }
-  }
+  // Auto-send removed 2026-12-02 per Sara. Every ERA-triggered statement
+  // lands as draft; Pam reviews and clicks Send manually.
   return { created: true, statementId: stmtId }
 }
 
