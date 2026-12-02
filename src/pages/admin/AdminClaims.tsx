@@ -984,15 +984,24 @@ export function AdminClaims() {
     }
     if (c.status === 'submitted' && hasActionableDenial(c)) {
       // Only treat the denial as an active rework trigger if the biller
-      // has NOT already edited + resubmitted the claim since the ERA.
+      // has NOT already resubmitted the claim since the ERA.
       // Without this guard, Fix+Resubmit sets status='submitted' but
       // leaves the OLD denial_codes on the row, so hasActionableDenial
       // stays true forever and the claim lives in Rework until the
       // next ERA (even though the biller already did the work).
       // Mackenzie Twigg 2026-11-13 — fixed Nov 3, still showing in
       // Rework today because her resubmit hasn't adjudicated yet.
-      const billerFixedAfterDenial = c.biller_edited_at && c.era_received_at &&
-        new Date(c.biller_edited_at).getTime() > new Date(c.era_received_at).getTime()
+      //
+      // Suppression uses submitted_at, NOT biller_edited_at. biller_edited_at
+      // is set the moment Sara clicks Save in the Rework inline editor —
+      // but Save alone was dropping claims off Rework before she clicked
+      // Fix+Resubmit, violating her 2026-10-06 Option B rule ("claims stay
+      // on Rework until she actually submits"). Kelly Doyle Clm171
+      // 2026-12-02: edit-save disappeared the claim. A fresh resubmit
+      // bumps submitted_at past era_received_at — that's the real signal
+      // of "biller did the work."
+      const billerFixedAfterDenial = c.submitted_at && c.era_received_at &&
+        new Date(c.submitted_at).getTime() > new Date(c.era_received_at).getTime()
       if (!billerFixedAfterDenial) {
         triggers.push(c.era_received_at ?? c.updated_at ?? null)
       }
