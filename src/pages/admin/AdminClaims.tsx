@@ -9,6 +9,7 @@ import { PostPaymentModal } from '../../components/PostPaymentModal'
 import { detectErraOutcome, CARC_CODES, RARC_CODES } from '../../lib/carcCodes'
 import { scrubClaim, getFilingBadge, type ScrubResult } from '../../lib/claimScrubber'
 import { ChartNumberPill } from '../../components/ChartNumberPill'
+import { filterBlockedIcdResults } from '../../lib/icd10Blocklist'
 import { Ban } from 'lucide-react'
 
 const CLAIM_WRITE_OFF_LABELS: Record<WriteOffReason, string> = {
@@ -622,7 +623,7 @@ export function AdminClaims() {
         const data = await fetch(url).then(r => r.json())
         const codes: string[] = data[1] ?? []
         const rows: string[][] = data[3] ?? []
-        setDxResults(prev => ({ ...prev, [claimId]: codes.map((code, i) => ({ code, name: rows[i]?.[1] ?? rows[i]?.[0] ?? '' })) }))
+        setDxResults(prev => ({ ...prev, [claimId]: filterBlockedIcdResults(codes.map((code, i) => ({ code, name: rows[i]?.[1] ?? rows[i]?.[0] ?? '' }))) }))
       } catch { setDxResults(prev => ({ ...prev, [claimId]: [] })) }
       setDxSearching(prev => ({ ...prev, [claimId]: false }))
     }, 300)

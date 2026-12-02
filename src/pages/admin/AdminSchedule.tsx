@@ -13,6 +13,7 @@ import { usePracticeZones } from '../../hooks/usePracticeZones'
 import { usePracticeVisitTypes } from '../../hooks/usePracticeVisitTypes'
 import { useSettings } from '../../contexts/PracticeSettingsContext'
 import { displayVisitType } from '../../lib/appointmentDisplay'
+import { filterBlockedIcdResults } from '../../lib/icd10Blocklist'
 import { PreVisitPreviewButton } from '../../components/PreVisitPreview'
 import type { Appointment, Provider } from '../../types'
 
@@ -389,7 +390,7 @@ export function AdminSchedule() {
         const url = `https://clinicaltables.nlm.nih.gov/api/icd10cm/v3/search?sf=code,name&terms=${encodeURIComponent(q)}&maxList=8`
         const data = await fetch(url).then(r => r.json())
         const items: [string, string][] = (data[3] ?? []).map((row: string[]) => [row[0], row[1]])
-        setIcdResults(items.map(([code, name]) => ({ code, name })))
+        setIcdResults(filterBlockedIcdResults(items.map(([code, name]) => ({ code, name }))))
       } catch { setIcdResults([]) }
       setIcdLoading(false)
     }, 300)

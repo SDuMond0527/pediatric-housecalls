@@ -5,6 +5,7 @@ import { AgentChat } from './AgentChat'
 import { RnIvOrderModal, type RnIvOrderContext } from './RnIvOrderModal'
 import { CmaOrderModal, type CmaOrderContext } from './CmaOrderModal'
 import { formatApiDate } from '../lib/dateUtils'
+import { filterBlockedIcdResults } from '../lib/icd10Blocklist'
 import { Button } from './ui/Button'
 import { getEncounterNote, createEncounterNote, updateEncounterNote, getVitals, saveVitals, searchChildren, getFeeSchedule, uploadNotePhoto, uploadNoteFile, getChildrenByIds, getNoteTemplates, createNoteTemplate, updateNoteTemplate, deleteNoteTemplate, getDoseSpotSSO, logAudit, draftEncounterNote, coSignEncounterNote, undoCoSignEncounterNote, getChronicProblems, addChronicProblem, resolveChronicProblem, providerGenerateSchoolNote, downloadEncounterNoteHtml, getSupplies, type ChronicProblem } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
@@ -1318,7 +1319,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
         const codes: string[] = data[1] ?? []
         const displayRows: string[][] = data[3] ?? []
         // data[1] = codes, data[3] = [[code, name], ...] with df=code,name
-        setIcdResults(codes.map((code, i) => ({ code, name: displayRows[i]?.[1] ?? displayRows[i]?.[0] ?? '' })))
+        setIcdResults(filterBlockedIcdResults(codes.map((code, i) => ({ code, name: displayRows[i]?.[1] ?? displayRows[i]?.[0] ?? '' }))))
       } catch {
         setIcdResults([])
       }
