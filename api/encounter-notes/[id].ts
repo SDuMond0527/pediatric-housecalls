@@ -206,6 +206,34 @@ async function generateClaimForNote(sql: any, encounterNoteId: string, practiceI
     }
   }
 
+  // Enrich any CPT missing `category` from the practice fee_schedule.
+  // Downstream terminal-state filters and insurance/self-pay routing
+  // compare against 'Non-Covered Services'; a NULL category trips them
+  // and strands claims on Ready for Biller after the statement is sent
+  // (Hudson Graff Clm259 2026-12-01, plus 15 historical rows found in
+  // the same backfill). Sara 2026-12-01.
+  try {
+    const missingCategoryCodes = Array.from(new Set(
+      swappedCpts.filter((c: any) => !c?.category).map((c: any) => String(c?.code ?? '')).filter(Boolean)
+    ))
+    if (missingCategoryCodes.length > 0) {
+      const scheduleRows = await sql`
+        SELECT code, category FROM fee_schedule
+        WHERE practice_id = ${practiceId}::uuid AND code = ANY(${missingCategoryCodes}::text[])
+      `
+      const categoryByCode = new Map((scheduleRows as any[]).map((r: any) => [String(r.code), r.category]))
+      if (categoryByCode.size > 0) {
+        swappedCpts = swappedCpts.map((c: any) =>
+          !c?.category && categoryByCode.has(String(c?.code))
+            ? { ...c, category: categoryByCode.get(String(c?.code)) }
+            : c
+        )
+      }
+    }
+  } catch (enrichErr: any) {
+    console.error('[encounter-notes sign] cpt category enrichment failed (non-fatal):', enrichErr?.message)
+  }
+
   // Include ALL codes on the stored claim (convenience fees visible for admin
   // review). Non-Covered Services get stripped from the Stedi payload at
   // submission time by api/claims/[id].ts. Matches api/claims/index.ts:63.
