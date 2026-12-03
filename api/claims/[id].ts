@@ -1245,9 +1245,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         RETURNING *`
 
       // Create a patient_statement if none exists, same shape as the ERA
-      // path. Autopaid shortcut: insurance paid >$0 AND patient owes $0 →
-      // mark statement as already paid (mirrors ensureStatementForClaim
-      // in api/cron/stedi-era-poll.ts).
+      // path. Always 'draft' per Sara 2026-12-02 — Pam reviews every
+      // statement before it leaves the practice. autoPaid shortcut was
+      // removed from this manual-post path 2026-12-03 along with the
+      // McCall trio incident (biller entered ins+contractual but left
+      // CAS fields blank; old shortcut marked all three paid at $0
+      // even though $101.83 remained unassigned). Mirrors the policy
+      // already in effect for the three ensureStatementForClaim paths.
       try {
         // Voided statements don't count — mirrors the fix in
         // ensureStatementForClaim (3 files). Twigg case 2026-10-24.
@@ -1261,7 +1265,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             WHERE cl.id = ${id}::uuid LIMIT 1`
           const email = (contactRow as any)?.parent_email ?? (contactRow as any)?.family_email ?? null
           const phone = (contactRow as any)?.parent_phone ?? (contactRow as any)?.family_phone ?? null
-          const autoPaid = patientResp === 0 && insurancePayment > 0
           await sql`
             INSERT INTO patient_statements (
               practice_id, claim_id,
@@ -1280,7 +1283,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               ${billedForStatement}, ${insurancePayment}, ${contractualAdj},
               ${copay}, ${deductible}, ${coinsurance}, ${nonCovered},
               ${remaining}, 0, ${patientResp}, ${String(patientResp)},
-              ${autoPaid ? 'paid' : 'draft'}, ${autoPaid ? new Date() : null}, NOW(), NOW()
+              'draft', NULL, NOW(), NOW()
             )`
         }
       } catch (stmtErr: any) {
