@@ -1271,15 +1271,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 </td></tr>
 </table></td></tr></table></body></html>`
 
-      // Provider is null here — they initiated the acceptance themselves, no need to notify them
+      // Accepting provider gets the same confirmation flow as the admin-
+      // booked / family self-book paths. Previously nulled under the
+      // reasoning "they initiated the acceptance themselves, no need to
+      // notify them" — but Shaoleen Daly 2026-12-03 picked up Robert
+      // Podlucky and expected the email+SMS receipt. Memory
+      // feedback_notify_everyone_on_appt_events.md is the standing rule:
+      // notify everyone on every appointment event, no piecemeal wiring.
+      let acceptingProvider: { id: string; email: string | null; phone: string | null } | null = null
+      if (body.providerId) {
+        const [p] = await sql`SELECT id, email, phone FROM providers WHERE id = ${body.providerId}::uuid LIMIT 1`
+        if (p) acceptingProvider = { id: p.id as string, email: p.email as string | null, phone: p.phone as string | null }
+      }
+
       await notifyBookingParties(sql, {
         familyEmail: family?.email,
         familyPhone: family?.phone,
-        provider: null,
+        provider: acceptingProvider,
         practiceId: waitlistAcceptedPracticeId ?? undefined,
         familySubject: `Your appointment is confirmed — ${dateFormatted} at ${body.time}`,
         familyHtml: html,
         familySms: `${practiceName}: ${body.providerName} has accepted your waitlist request and will see ${isPediatric ? 'your child' : 'you'} on ${dateFormatted} at ${body.time}. Log in for details: ${PORTAL_URL}/family/dashboard`,
+        providerSubject: `Waitlist pickup confirmed — ${dateFormatted} at ${body.time}`,
+        providerHtml: providerNotificationEmail({
+          visitType: (entry.visit_type as string | null) ?? 'Waitlist visit',
+          date: dateFormatted,
+          time: body.time,
+          zone: (entry.zip as string | null) ?? '',
+          ref: entry.id as string,
+          providerName: body.providerName,
+        }),
+        providerSms: `${practiceName}: Confirmed — your waitlist pickup on ${dateFormatted} at ${body.time}. View: ${PORTAL_URL}/today`,
         adminSms: `${practiceName}: Waitlist patient booked. View: ${PORTAL_URL}/admin/waitlist`,
       })
 
