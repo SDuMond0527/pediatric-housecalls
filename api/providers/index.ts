@@ -27,6 +27,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     (names && has_secure_text === 'true')
 
   const sql = neon(process.env.DATABASE_URL!)
+  // Bootstrap sees_adults so a fresh environment doesn't 500 on SELECT *.
+  // Per feedback_bootstrap_columns_on_every_read_path.md. Sara 2026-12-03.
+  try { await sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS sees_adults boolean NOT NULL DEFAULT false` } catch {}
+
   let practiceId: string
 
   if (req.headers.authorization) {

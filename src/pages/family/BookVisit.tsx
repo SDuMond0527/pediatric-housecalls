@@ -460,8 +460,8 @@ export function BookVisit() {
   // Sara 2026-10-06 — Evelyn Elmore 28269 case where UI silently booked
   // Megan solo instead of showing the real alternative.
   const [mdSickFallbackResult, setMdSickFallbackResult] = useState<{ name: string; firstSlot: string } | null>(null)
-  const [cmaProvidersForZone, setCmaProvidersForZone] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null }[]>([])
-  const [regularZoneProviders, setRegularZoneProviders] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null }[]>([])
+  const [cmaProvidersForZone, setCmaProvidersForZone] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null; sees_adults?: boolean }[]>([])
+  const [regularZoneProviders, setRegularZoneProviders] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null; sees_adults?: boolean }[]>([])
   // Melissa's weekly working schedule was previously used for helper
   // text under the date picker; superseded by the calendar grid below,
   // which reads richer per-day data from getCprAvailability.
@@ -472,7 +472,7 @@ export function BookVisit() {
   // submitting a request. Melissa still has the final say on approval.
   const [melissaCprGrid, setMelissaCprGrid] = useState<{ date: string; day_of_week: number; working: boolean; hasConflict: boolean; start_time: string | null; end_time: string | null }[]>([])
   const [melissaId, setMelissaId] = useState<string | null>(null)
-  const [ivZoneProviders, setIvZoneProviders] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null }[]>([])
+  const [ivZoneProviders, setIvZoneProviders] = useState<{ name: string; role: string; initials: string; color: string; textColor: string; photo_url?: string | null; sees_adults?: boolean }[]>([])
   const [providersLoading, setProvidersLoading] = useState(false)
 
   const isTelemedicine = (vt: string) => vt === 'Video telemedicine' || vt === 'Text visit'
@@ -556,6 +556,7 @@ export function BookVisit() {
               name: mel.name, role: mel.role, initials: mel.initials || 'MJ',
               color: mel.avatar_color || '#FDEDEC', textColor: mel.avatar_text_color || '#922B21',
               photo_url: mel.photo_url ?? null,
+              sees_adults: !!mel.sees_adults,
             }])
             setMelissaId(mel.id ?? null)
           } else {
@@ -576,6 +577,7 @@ export function BookVisit() {
             name: p.name, role: p.role, initials: p.initials,
             color: p.avatar_color, textColor: p.avatar_text_color,
             photo_url: p.photo_url ?? null,
+            sees_adults: !!p.sees_adults,
           }))
         ))
         .catch(() => setRegularZoneProviders([]))
@@ -611,6 +613,7 @@ export function BookVisit() {
                 name: p.name, role: p.role, initials: p.initials,
                 color: p.avatar_color, textColor: p.avatar_text_color,
                 photo_url: p.photo_url ?? null,
+                sees_adults: !!p.sees_adults,
               }))
           ))
           .catch(() => setRegularZoneProviders([]))
@@ -1435,7 +1438,7 @@ export function BookVisit() {
   // stays empty the whole date/time/provider UI is hidden and the
   // family sees a page they can't advance from. Hardcoded fallback
   // means CPR flow never gets stuck even when the fetch fails.
-  const CPR_MELISSA_FALLBACK = { name: 'Melissa Jesse', role: 'PNP', initials: 'MJ', color: '#FDEDEC', textColor: '#922B21', photo_url: null }
+  const CPR_MELISSA_FALLBACK = { name: 'Melissa Jesse', role: 'PNP', initials: 'MJ', color: '#FDEDEC', textColor: '#922B21', photo_url: null, sees_adults: false }
   // CMA+tele MUST only ever offer CMAs. Previously this fell through to
   // regularZoneProviders when no CMA was configured for the zone — which
   // let an MD/NP appear as a "bookable" slot for a CMA+tele visit, and
@@ -3043,7 +3046,14 @@ export function BookVisit() {
                     className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${booking.provider === p.name ? 'border-[#7F77DD] bg-[#EEEDFE]' : 'border-[#E8E8E4] bg-white hover:border-[#AFA9EC]'}`}>
                     <ProviderAvatar photoUrl={p.photo_url} name={p.name} size="sm" />
                     <div className="flex-1">
-                      <div className="font-display text-[14px] font-medium text-[#1A1A2E]">{p.name}</div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <div className="font-display text-[14px] font-medium text-[#1A1A2E]">{p.name}</div>
+                        {p.sees_adults && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#E1F5EE] text-[#085041] text-[10px] font-semibold uppercase tracking-wide">
+                            Sees kids &amp; adults
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[12px] text-[#555]">{p.role}</div>
                     </div>
                     {booking.provider === p.name && <div className="w-5 h-5 rounded-full bg-[#7F77DD] flex items-center justify-center"><Check size={10} className="text-white" /></div>}
