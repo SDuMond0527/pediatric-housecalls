@@ -87,6 +87,13 @@ export function FamilySignup() {
           <div className="text-[13px] text-[#1A1A2E]">Create your family account</div>
         </div>
 
+        {/* Sara 2026-12-03 — surface Shaoleen's adult-capable coverage so
+            families booking for a teen/spouse/parent know she's an option
+            before they get deep into the signup flow. */}
+        <div className="bg-[#E1F5EE] border border-[#1D9E75]/20 rounded-xl p-4 mb-6 text-[13px] leading-snug text-[#085041]">
+          <span className="font-semibold">Dr. Shaoleen Daly sees BOTH kids AND adults</span> and she is available in the Concord, Harrisburg, Huntersville, Davidson, and Cornelius service areas.
+        </div>
+
         <div className="bg-white border border-[#E8E8E4] rounded-xl shadow-sm p-7">
           <h1 className="font-display text-xl font-medium text-[#1A1A2E] mb-1">Create account</h1>
           <p className="text-[13px] text-[#1A1A2E] mb-5">Your information is kept private and secure.</p>
