@@ -246,6 +246,13 @@ export function FamilyDashboard() {
         )}
       </div>
 
+      {/* Shaoleen adult-capable coverage banner. Mirrors the one on
+          FamilySignup for existing families who already have an account.
+          Sara 2026-12-03. */}
+      <div className="bg-[#E1F5EE] border border-[#1D9E75]/20 rounded-xl p-4 text-[13px] leading-snug text-[#085041]">
+        <span className="font-semibold">Dr. Shaoleen Daly sees BOTH kids AND adults</span> and she is available in the Concord, Harrisburg, Huntersville, Davidson, and Cornelius service areas.
+      </div>
+
       {/* Insurance update banner */}
       {showInsuranceBanner && (
         <div className="bg-[#FFF8E6] border border-[#FAC775] rounded-xl p-4 flex items-start gap-3">
