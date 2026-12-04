@@ -105,8 +105,10 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
         patient_non_covered    = COALESCE(${parsed.patient_non_covered}, patient_non_covered),
         remaining_balance      = COALESCE(${remaining}, remaining_balance),
         total_amount_due       = COALESCE(${patientResp}, total_amount_due),
-        status                 = CASE WHEN status = 'draft' AND ${paidInFull} THEN 'paid' ELSE status END,
-        paid_at                = CASE WHEN status = 'draft' AND ${paidInFull} THEN NOW() ELSE paid_at END,
+        -- autoPaid draft→paid flip removed 2026-12-04. See comment in
+        -- api/cron/stedi-era-poll.ts. Pam reviews every statement.
+        status                 = status,
+        paid_at                = paid_at,
         updated_at             = NOW()
       WHERE id = ${existing.id}`
     return { statementCreated: false }
@@ -127,7 +129,8 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
     }
   }
 
-  const newStatus = paidInFull ? 'paid' : 'draft'
+  // autoPaid create-as-paid removed 2026-12-04. Every ERA-triggered
+  // statement lands as draft. Mirrors api/cron/stedi-era-poll.ts.
   await sql`
     INSERT INTO patient_statements (
       practice_id, claim_id,
@@ -146,7 +149,7 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
       ${parsed.amount_billed}, ${parsed.insurance_payment}, ${parsed.contractual_adjustment},
       ${parsed.patient_copay}, ${parsed.patient_deductible}, ${parsed.patient_coinsurance}, ${parsed.patient_non_covered},
       ${remaining}, 0, ${patientResp}, ${String(patientResp)},
-      ${newStatus}, ${paidInFull ? new Date().toISOString() : null}, NOW(), NOW()
+      'draft', NULL, NOW(), NOW()
     )`
   return { statementCreated: true }
 }

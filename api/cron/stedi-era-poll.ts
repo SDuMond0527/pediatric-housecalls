@@ -450,8 +450,14 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
         patient_non_covered    = COALESCE(${parsed.patient_non_covered}, patient_non_covered),
         remaining_balance      = COALESCE(${remaining}, remaining_balance),
         total_amount_due       = COALESCE(${patientResp}, total_amount_due),
-        status                 = CASE WHEN status = 'draft' AND ${paidInFull} THEN 'paid' ELSE status END,
-        paid_at                = CASE WHEN status = 'draft' AND ${paidInFull} THEN NOW() ELSE paid_at END,
+        -- autoPaid draft→paid flip removed 2026-12-04. Pam reviews every
+        -- statement before it ships, including the ones where insurance
+        -- paid in full. Mallory Kenseth Clm175: ERA back with $130.35
+        -- insurance paid + $15 patient copay, statement got auto-flipped
+        -- to 'paid' at $15 inside 10 seconds instead of landing on Pam's
+        -- draft queue. Keep status/paid_at as-is; let Pam decide.
+        status                 = status,
+        paid_at                = paid_at,
         updated_at             = NOW()
       WHERE id = ${existing.id}`
     return { statementCreated: false }
@@ -472,7 +478,10 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
     }
   }
 
-  const newStatus = paidInFull ? 'paid' : 'draft'
+  // autoPaid create-as-paid removed 2026-12-04. Every ERA-triggered
+  // statement lands as draft regardless of paidInFull; Pam reviews +
+  // sends manually. See api/webhooks/stedi-transaction.ts for the
+  // parallel copy.
   await sql`
     INSERT INTO patient_statements (
       practice_id, claim_id,
@@ -491,7 +500,7 @@ async function applyEraPaymentToClaim(sql: any, claim: any, parsed: ParsedEraPay
       ${parsed.amount_billed}, ${parsed.insurance_payment}, ${parsed.contractual_adjustment},
       ${parsed.patient_copay}, ${parsed.patient_deductible}, ${parsed.patient_coinsurance}, ${parsed.patient_non_covered},
       ${remaining}, 0, ${patientResp}, ${String(patientResp)},
-      ${newStatus}, ${paidInFull ? new Date().toISOString() : null}, NOW(), NOW()
+      'draft', NULL, NOW(), NOW()
     )`
   return { statementCreated: true }
 }
@@ -642,8 +651,14 @@ async function applyCasToClaim(sql: any, claimId: string, cas: CasBreakdown, pay
         total_amount_due       = CASE WHEN COALESCE(total_amount_due, 0) = 0 THEN ${patientRespSubtotal} ELSE total_amount_due END,
         total_amount_due_text  = CASE WHEN COALESCE(total_amount_due, 0) = 0 THEN ${String(patientRespSubtotal)} ELSE total_amount_due_text END,
         remaining_balance      = CASE WHEN COALESCE(remaining_balance, 0) = 0 THEN COALESCE(amount_billed, 0) - COALESCE(insurance_payment, 0) - COALESCE(contractual_adjustment, ${cas.contractual_adjustment}, 0) ELSE remaining_balance END,
-        status                 = CASE WHEN status = 'draft' AND ${paidInFull} THEN 'paid' ELSE status END,
-        paid_at                = CASE WHEN status = 'draft' AND ${paidInFull} THEN NOW() ELSE paid_at END,
+        -- autoPaid draft→paid flip removed 2026-12-04. Pam reviews every
+        -- statement before it ships, including the ones where insurance
+        -- paid in full. Mallory Kenseth Clm175: ERA back with $130.35
+        -- insurance paid + $15 patient copay, statement got auto-flipped
+        -- to 'paid' at $15 inside 10 seconds instead of landing on Pam's
+        -- draft queue. Keep status/paid_at as-is; let Pam decide.
+        status                 = status,
+        paid_at                = paid_at,
         updated_at             = NOW()
       WHERE id = ${stmt.id}`
   }

@@ -464,8 +464,10 @@ async function applyCasToClaim(sql: any, claimId: string, cas: CasBreakdown, pay
         total_amount_due       = CASE WHEN COALESCE(total_amount_due, 0) = 0 THEN ${patientRespSubtotal} ELSE total_amount_due END,
         total_amount_due_text  = CASE WHEN COALESCE(total_amount_due, 0) = 0 THEN ${String(patientRespSubtotal)} ELSE total_amount_due_text END,
         remaining_balance      = CASE WHEN COALESCE(remaining_balance, 0) = 0 THEN COALESCE(amount_billed, 0) - COALESCE(insurance_payment, 0) - COALESCE(contractual_adjustment, ${cas.contractual_adjustment}, 0) ELSE remaining_balance END,
-        status                 = CASE WHEN status = 'draft' AND ${paidInFull} THEN 'paid' ELSE status END,
-        paid_at                = CASE WHEN status = 'draft' AND ${paidInFull} THEN NOW() ELSE paid_at END,
+        -- autoPaid draft→paid flip removed 2026-12-04. See comment in
+        -- api/cron/stedi-era-poll.ts. Pam reviews every statement.
+        status                 = status,
+        paid_at                = paid_at,
         updated_at             = NOW()
       WHERE id = ${stmt.id}`
   }
