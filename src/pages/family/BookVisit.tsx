@@ -2885,15 +2885,31 @@ export function BookVisit() {
             </div>
           </div>
 
-          {/* "We don't serve" banner */}
+          {/* Waitlist banner — three distinct cases, three distinct copy
+              treatments. Sara 2026-12-05: parents were seeing "we don't
+              currently serve this area" even when their ZIP was in a
+              covered zone but every provider was fully booked that day
+              — which sent the wrong "sorry, not in your area" message
+              to a family we absolutely do serve. */}
           {booking.zip.length === 5 && !waitlistDone && !isTele && !providersLoading &&
            (!booking.zone || waitlistZones.includes(booking.zone) || (regularZoneProviders.length === 0 && cmaProvidersForZone.length === 0 && !(isIvFluids && ivZoneProviders.length > 0))) && (
             <div className="border border-[#FAC775] bg-[#FAEEDA] rounded-xl p-4 mb-4 space-y-3">
               <div>
-                <p className="text-[14px] font-semibold text-[#633806]">We don't currently serve zip code {booking.zip}.</p>
-                <p className="text-[13px] text-[#633806] mt-1 leading-relaxed">
-                  We're always expanding — join our waitlist and we'll contact you as soon as we have a provider in your area.
-                </p>
+                {(!booking.zone || waitlistZones.includes(booking.zone)) ? (
+                  <>
+                    <p className="text-[14px] font-semibold text-[#633806]">We don't currently serve zip code {booking.zip}.</p>
+                    <p className="text-[13px] text-[#633806] mt-1 leading-relaxed">
+                      We're always expanding — join our waitlist and we'll contact you as soon as we have a provider in your area.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[14px] font-semibold text-[#633806]">We cover zip code {booking.zip}, but all of our providers are currently booked.</p>
+                    <p className="text-[13px] text-[#633806] mt-1 leading-relaxed">
+                      Join our waitlist in case an opening or cancellation occurs — we'll contact you the moment a slot frees up.
+                    </p>
+                  </>
+                )}
               </div>
               {/* Open the modal where the parent picks a preferred-time
                   window etc. Submitting directly from here would fire the
