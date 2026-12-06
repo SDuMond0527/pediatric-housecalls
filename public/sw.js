@@ -1,4 +1,4 @@
-// Service worker — deliberate passthrough. Version: 2026-12-05-waitlist-covered-but-booked-copy
+// Service worker — deliberate passthrough. Version: 2026-12-06-ai-inquiry-inbox-phase-1a
 //
 // Prior versions of this file cached fetched responses in a fixed cache named
 // 'phc-v1' and served them as fallback on network failure. Because the cache

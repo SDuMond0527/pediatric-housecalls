@@ -33,12 +33,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!provider) return res.status(403).json({ error: 'Provider not found' })
   const practiceId = provider.practice_id as string
 
-  // Grab results counts + supply-requests pending in one round trip.
-  // Each query wrapped so one table's absence doesn't hide the other.
+  // Grab results counts + supply-requests pending + ai inbox open in
+  // one round trip. Each query wrapped so one table's absence doesn't
+  // hide the others.
   const payload = {
     pathology_pending: 0, pathology_signed: 0,
     labs_pending: 0, labs_signed: 0,
     supply_requests_pending: 0,
+    ai_inbox_open: 0,
   }
   try {
     const [row] = await sql`
@@ -61,6 +63,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       WHERE practice_id = ${practiceId}::uuid
         AND status NOT IN ('received','cancelled')`
     payload.supply_requests_pending = row?.pending ?? 0
+  } catch {}
+  // AI inquiry inbox — open = not yet claimed and not resolved.
+  // Only MD / PNP / admin see this count on their sidebar; the role
+  // gate lives in the AI inquiry endpoint, this count is practice-wide
+  // for the badge driver. RNs/CMAs won't render the nav item anyway.
+  try {
+    const [row] = await sql`
+      SELECT COUNT(*)::int AS n
+      FROM ai_inquiries
+      WHERE practice_id = ${practiceId}::uuid
+        AND claimed_at IS NULL
+        AND resolved_at IS NULL`
+    payload.ai_inbox_open = row?.n ?? 0
   } catch {}
   return res.status(200).json(payload)
 }

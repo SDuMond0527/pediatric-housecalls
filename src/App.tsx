@@ -33,6 +33,8 @@ import { AdminPracticeSettings } from './pages/admin/AdminPracticeSettings'
 import { AdminAuditLog } from './pages/admin/AdminAuditLog'
 import { AdminSchoolNotes } from './pages/admin/AdminSchoolNotes'
 import { AdminStatements } from './pages/admin/AdminStatements'
+import { AdminAiInbox } from './pages/admin/AdminAiInbox'
+import { AiInquiry } from './pages/public/AiInquiry'
 import { AdminMarketing } from './pages/admin/AdminMarketing'
 import { AdminReferrals } from './pages/admin/AdminReferrals'
 import { AdminAgencies } from './pages/admin/AdminAgencies'
@@ -120,6 +122,10 @@ export default function App() {
         {/* Public referral form — targeted by QR codes distributed to urgent cares. */}
         <Route path="/referral/iv-fluids" element={<ReferralIvFluids />} />
         <Route path="/referral/agency/:slug" element={<AgencyReferral />} />
+
+        {/* Public AI-chat inquiry link — parents paste their AI
+            conversation and we chart-match on the back end. Phase 1A. */}
+        <Route path="/ai-inquiry" element={<AiInquiry />} />
 
         {/* Family portal — own auth context */}
         <Route path="/family/*" element={
@@ -209,6 +215,7 @@ export default function App() {
                 <Route path="audit-log"    element={<AdminAuditLog />} />
                 <Route path="school-notes" element={<AdminSchoolNotes />} />
                 <Route path="statements" element={<FlagGuardedRoute flag="uses_self_pay_statements" redirectTo="/admin/analytics"><AdminStatements /></FlagGuardedRoute>} />
+                <Route path="ai-inbox" element={<AdminAiInbox />} />
                 <Route path="callbacks"         element={<FlagGuardedRoute flag="uses_results_module" redirectTo="/admin/analytics"><AdminCallbacks /></FlagGuardedRoute>} />
                 <Route path="diagnosis-library" element={<FlagGuardedRoute flag="uses_results_module" redirectTo="/admin/analytics"><AdminDiagnosisLibrary /></FlagGuardedRoute>} />
                 <Route path="fee-schedule"      element={<AdminFeeSchedule />} />

@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { CalendarDays, LayoutGrid, Clock, Radio, Settings, LogOut, ListOrdered, BarChart2, Users, CalendarClock, HeartPulse, BookOpen, FlaskConical, FileText, PhoneCall, Package } from 'lucide-react'
+import { CalendarDays, LayoutGrid, Clock, Radio, Settings, LogOut, ListOrdered, BarChart2, Users, CalendarClock, HeartPulse, BookOpen, FlaskConical, FileText, PhoneCall, Package, Inbox } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useSettings } from '../../contexts/PracticeSettingsContext'
 import { PRACTICE_NAME } from '../../lib/practice'
@@ -17,12 +17,17 @@ type NavItem = {
   extraFlag?: keyof PracticeSettings  // AND condition with flag
   superAdminBypassExtraFlag?: boolean  // super-admin sees the item even when extraFlag is off (staging escape hatch)
   adminOnly?: boolean            // only show when provider is admin / super_admin
+  excludeRoles?: string[]        // hide the item when provider's role is in this list (RN/CMA, etc.)
 }
 
 const NAV: NavItem[] = [
   { to: '/today',        icon: CalendarDays,  label: "Today's schedule" },
   { to: '/week',         icon: LayoutGrid,    label: 'Week view' },
   { to: '/patients',     icon: Users,         label: 'Patients' },
+  // AI inquiry inbox — MDs / PNPs / admins only. Parents submit from
+  // the public /ai-inquiry link. Red badge counts open (unclaimed +
+  // unresolved) rows. Sara 2026-12-06 Phase 1A.
+  { to: '/admin/ai-inbox',      icon: Inbox,        label: 'AI inbox',           excludeRoles: ['RN', 'CMA'], resultsBadge: c => c.ai_inbox_open },
   { to: '/results/pathology',   icon: FlaskConical, label: 'Pathology inbox',    flag: 'uses_results_module', resultsBadge: c => c.pathology_pending },
   { to: '/results/labs',        icon: FileText,     label: 'Labs inbox',         flag: 'uses_results_module', resultsBadge: c => c.labs_pending },
   { to: '/admin/callbacks',     icon: PhoneCall,    label: 'Patient callbacks',  flag: 'uses_results_module', resultsBadge: c => c.pathology_signed + c.labs_signed },
@@ -51,13 +56,17 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
   const navigate = useNavigate()
   const [resultsCounts, setResultsCounts] = useState<ResultsCounts>({
     pathology_pending: 0, pathology_signed: 0, labs_pending: 0, labs_signed: 0,
-    supply_requests_pending: 0,
+    supply_requests_pending: 0, ai_inbox_open: 0,
   })
-  // Poll counts every 60s so new path/lab reports + supply requests
-  // show the red pill without needing a refresh. Polls when either
-  // the Results module OR supply orders are on. Sara 2026-11-17 + 2026-11-19.
+  // Poll counts every 60s so new path/lab reports + supply requests +
+  // AI inbox entries show the red pill without needing a refresh.
+  // Polls when any count-driving feature applies to this provider —
+  // Results module / supply orders / AI inbox (MD/PNP/admin only).
+  // Sara 2026-11-17 + 2026-11-19 + 2026-12-06.
+  const roleName = String((provider as any)?.role ?? '')
+  const aiInboxVisible = !['RN', 'CMA'].includes(roleName)
   useEffect(() => {
-    const anyCountDriver = settings.uses_results_module || settings.uses_supply_orders
+    const anyCountDriver = settings.uses_results_module || settings.uses_supply_orders || aiInboxVisible
     if (!anyCountDriver) return
     let cancelled = false
     const fetchCounts = () => {
@@ -68,7 +77,7 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
     fetchCounts()
     const id = window.setInterval(fetchCounts, 60_000)
     return () => { cancelled = true; window.clearInterval(id) }
-  }, [settings.uses_results_module, settings.uses_supply_orders])
+  }, [settings.uses_results_module, settings.uses_supply_orders, aiInboxVisible])
   if (!provider) return null
 
   const isAdmin = !!((provider as any)?.is_admin || (provider as any)?.is_super_admin)
@@ -80,6 +89,7 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
       if (!(item.superAdminBypassExtraFlag && isSuperAdmin)) return false
     }
     if (item.adminOnly && !isAdmin) return false
+    if (item.excludeRoles && item.excludeRoles.includes(String(provider.role ?? ''))) return false
     return true
   })
 

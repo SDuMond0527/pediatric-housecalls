@@ -930,9 +930,59 @@ export interface ResultsCounts {
   labs_pending: number
   labs_signed: number
   supply_requests_pending: number
+  ai_inbox_open: number
 }
 export const getResultsCounts = () =>
   apiFetch<ResultsCounts>('/api/results/counts')
+
+// ── AI inquiry inbox ──────────────────────────────────────────────────
+// Parents submit via the public /ai-inquiry page; providers see + claim
+// them from /admin/ai-inbox. Phase 1A — Sara 2026-12-06.
+
+export interface AiInquiry {
+  id: string
+  parent_name: string
+  parent_phone: string
+  inquiry_text: string
+  child_first_name_input: string
+  child_last_name_input: string
+  child_dob_input: string
+  child_id: string | null
+  match_status: 'matched' | 'unmatched' | 'ambiguous'
+  claimed_at: string | null
+  claimed_by_name: string | null
+  resolved_at: string | null
+  resolved_by_name: string | null
+  resolution_note: string | null
+  created_at: string
+  matched_first_name: string | null
+  matched_last_name: string | null
+  matched_chart_number: string | null
+}
+
+export const submitAiInquiry = (body: {
+  parent_name: string
+  parent_phone: string
+  child_first_name: string
+  child_last_name: string
+  child_dob: string
+  inquiry_text: string
+}) => publicFetch<{ ok: true; id: string; matched: boolean }>('/api/ai-inquiries', {
+  method: 'POST',
+  body: JSON.stringify(body),
+})
+
+export const getAiInquiries = (status: 'open' | 'claimed' | 'resolved' | 'all' = 'open') =>
+  apiFetch<AiInquiry[]>(`/api/ai-inquiries?status=${status}`)
+
+export const claimAiInquiry = (id: string) =>
+  apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'claim' }) })
+
+export const unclaimAiInquiry = (id: string) =>
+  apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'unclaim' }) })
+
+export const resolveAiInquiry = (id: string, resolution_note?: string) =>
+  apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'resolve', resolution_note }) })
 
 // ── HL7 dry-run (for LabCorp integration go-live validation) ───
 export interface Hl7DryRunResponse {

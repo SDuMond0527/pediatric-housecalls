@@ -1,0 +1,264 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Inbox, User, Phone, Calendar, ExternalLink, Check, RefreshCw, AlertCircle } from 'lucide-react'
+import { getAiInquiries, claimAiInquiry, unclaimAiInquiry, resolveAiInquiry, type AiInquiry } from '../../lib/api'
+import { Button } from '../../components/ui/Button'
+import { useAuth } from '../../contexts/AuthContext'
+
+type Tab = 'open' | 'claimed' | 'resolved'
+
+function formatDate(s: string | null | undefined): string {
+  if (!s) return '—'
+  try {
+    const d = new Date(s)
+    if (isNaN(d.getTime())) return '—'
+    return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  } catch { return '—' }
+}
+function formatDob(s: string | null | undefined): string {
+  if (!s) return '—'
+  try {
+    const d = new Date(s + 'T12:00:00')
+    if (isNaN(d.getTime())) return s
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  } catch { return s ?? '—' }
+}
+function formatPhone(raw: string | null | undefined): string {
+  if (!raw) return '—'
+  const digits = String(raw).replace(/\D/g, '')
+  if (digits.length !== 10) return raw
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+}
+
+export function AdminAiInbox() {
+  const { provider } = useAuth()
+  const [tab, setTab] = useState<Tab>('open')
+  const [rows, setRows] = useState<AiInquiry[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [resolveNote, setResolveNote] = useState<string>('')
+
+  async function load() {
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await getAiInquiries(tab)
+      setRows(data ?? [])
+    } catch (e: any) {
+      setError(e?.message ?? 'Failed to load inbox')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load() }, [tab])
+
+  async function handleClaim(id: string) {
+    setBusy(id)
+    try { await claimAiInquiry(id); await load() }
+    catch (e: any) { alert(e?.message ?? 'Failed to claim') }
+    finally { setBusy(null) }
+  }
+
+  async function handleUnclaim(id: string) {
+    setBusy(id)
+    try { await unclaimAiInquiry(id); await load() }
+    catch (e: any) { alert(e?.message ?? 'Failed to release') }
+    finally { setBusy(null) }
+  }
+
+  async function handleResolve(id: string) {
+    setBusy(id)
+    try {
+      await resolveAiInquiry(id, resolveNote.trim() || undefined)
+      setResolveNote('')
+      setExpanded(null)
+      await load()
+    } catch (e: any) {
+      alert(e?.message ?? 'Failed to mark resolved')
+    } finally { setBusy(null) }
+  }
+
+  const myProviderId = (provider as any)?.id ?? null
+
+  return (
+    <div className="max-w-5xl mx-auto p-6 space-y-4">
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-medium text-[#1A1A2E]">AI Inquiry inbox</h1>
+          <p className="text-[13px] text-[#1A1A2E] mt-1 max-w-xl">
+            Parents submit their AI chats via the public <code className="px-1.5 py-0.5 bg-[#FAFAF8] rounded text-[12px] border border-[#E8E8E4]">/ai-inquiry</code> link.
+            Claim one to work it, resolve it once you've replied.
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={load} loading={loading}>
+          <RefreshCw size={13} /> Refresh
+        </Button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 border-b border-[#E8E8E4]">
+        {(['open', 'claimed', 'resolved'] as Tab[]).map(t => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={`px-4 py-2 text-[13px] font-medium capitalize border-b-2 transition-colors ${
+              tab === t ? 'border-[#7F77DD] text-[#1A1A2E]' : 'border-transparent text-[#555] hover:text-[#1A1A2E]'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-lg bg-[#FCEBEB] border border-[#FCA5A5] text-[13px] text-[#791F1F] flex items-center gap-2">
+          <AlertCircle size={15} /> {error}
+        </div>
+      )}
+
+      {loading && rows.length === 0 && (
+        <div className="text-center py-12 text-[13px] text-[#555]">Loading…</div>
+      )}
+
+      {!loading && rows.length === 0 && (
+        <div className="text-center py-16 text-[13px] text-[#555]">
+          <Inbox size={28} className="mx-auto mb-3 text-[#999]" />
+          No {tab} inquiries right now.
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {rows.map(r => {
+          const isOpen = expanded === r.id
+          const isMine = r.claimed_at && myProviderId && r['claimed_by_provider_id' as keyof AiInquiry] === myProviderId
+          const claimedBySomeoneElse = !!r.claimed_at && !isMine
+          return (
+            <div key={r.id} className="bg-white border border-[#E8E8E4] rounded-xl overflow-hidden">
+              <button
+                onClick={() => setExpanded(isOpen ? null : r.id)}
+                className="w-full p-4 text-left hover:bg-[#FAFAF8] transition-colors"
+              >
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className="text-[14px] font-medium text-[#1A1A2E]">{r.parent_name}</span>
+                      <span className="text-[12px] text-[#555]">for</span>
+                      {r.match_status === 'matched' && r.child_id ? (
+                        <Link
+                          to={`/chart/${r.child_id}`}
+                          onClick={e => e.stopPropagation()}
+                          className="text-[13px] font-medium text-[#7F77DD] hover:underline inline-flex items-center gap-1"
+                        >
+                          {r.matched_first_name} {r.matched_last_name}
+                          {r.matched_chart_number && <span className="text-[11px] text-[#555] font-normal">({r.matched_chart_number})</span>}
+                          <ExternalLink size={10} />
+                        </Link>
+                      ) : (
+                        <span className="text-[13px] font-medium text-[#1A1A2E]">
+                          {r.child_first_name_input} {r.child_last_name_input}
+                        </span>
+                      )}
+                      {r.match_status === 'unmatched' && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FFF8E6] text-[#92400E] border border-[#FAC775]">
+                          Unmatched — possibly new patient
+                        </span>
+                      )}
+                      {r.match_status === 'ambiguous' && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FFF8E6] text-[#92400E] border border-[#FAC775]">
+                          Multiple matches — pick the right chart
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 flex-wrap text-[12px] text-[#555]">
+                      <span className="inline-flex items-center gap-1"><Phone size={11} /> {formatPhone(r.parent_phone)}</span>
+                      <span className="inline-flex items-center gap-1"><Calendar size={11} /> DOB {formatDob(r.child_dob_input)}</span>
+                      <span>Received {formatDate(r.created_at)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {r.claimed_at && (
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                        isMine ? 'bg-[#EEEDFE] text-[#3C3489]' : 'bg-[#FAFAF8] text-[#555] border border-[#E8E8E4]'
+                      }`}>
+                        <User size={10} /> {isMine ? 'You claimed this' : `Claimed by ${r.claimed_by_name}`}
+                      </span>
+                    )}
+                    {r.resolved_at && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#E1F5EE] text-[#085041] inline-flex items-center gap-1">
+                        <Check size={10} /> Resolved
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              {isOpen && (
+                <div className="border-t border-[#E8E8E4] bg-[#FAFAF8] p-4 space-y-4">
+                  <div>
+                    <div className="text-[11px] font-semibold text-[#555] uppercase tracking-wider mb-2">Parent's AI chat</div>
+                    <div className="bg-white border border-[#E8E8E4] rounded-lg p-3 text-[13px] text-[#1A1A2E] whitespace-pre-wrap font-mono leading-relaxed max-h-96 overflow-y-auto">
+                      {r.inquiry_text}
+                    </div>
+                  </div>
+
+                  {r.resolution_note && (
+                    <div>
+                      <div className="text-[11px] font-semibold text-[#555] uppercase tracking-wider mb-2">Resolution note</div>
+                      <div className="bg-white border border-[#E8E8E4] rounded-lg p-3 text-[13px] text-[#1A1A2E] whitespace-pre-wrap leading-relaxed">
+                        {r.resolution_note}
+                      </div>
+                      {r.resolved_by_name && (
+                        <div className="text-[11px] text-[#555] mt-1">
+                          Marked resolved by {r.resolved_by_name} on {formatDate(r.resolved_at)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!r.resolved_at && (
+                    <div className="space-y-2">
+                      <div className="flex gap-2 flex-wrap">
+                        {!r.claimed_at && (
+                          <Button size="sm" variant="teal" loading={busy === r.id} onClick={() => handleClaim(r.id)}>
+                            Claim this one
+                          </Button>
+                        )}
+                        {isMine && (
+                          <Button size="sm" variant="secondary" loading={busy === r.id} onClick={() => handleUnclaim(r.id)}>
+                            Release claim
+                          </Button>
+                        )}
+                        {claimedBySomeoneElse && (
+                          <span className="text-[12px] text-[#555] italic py-1.5">
+                            {r.claimed_by_name} is working on this one.
+                          </span>
+                        )}
+                      </div>
+
+                      {(isMine || !r.claimed_at) && (
+                        <>
+                          <textarea
+                            value={expanded === r.id ? resolveNote : ''}
+                            onChange={e => setResolveNote(e.target.value)}
+                            placeholder="Optional note — e.g., 'Texted mom via iplum: increase fluids, recheck in AM' or 'Booked for 3pm sick visit'"
+                            className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] min-h-[60px] bg-white"
+                          />
+                          <Button size="sm" variant="primary" loading={busy === r.id} onClick={() => handleResolve(r.id)}>
+                            <Check size={13} /> Mark resolved
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
