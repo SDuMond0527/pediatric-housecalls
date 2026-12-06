@@ -92,8 +92,14 @@ export function AdminAiInbox() {
             When a parent asks ChatGPT, Claude, or any AI about their child's symptoms, they can
             paste the conversation into a secure HIPAA-compliant link and send it straight to your
             clinical team. Each submission lands here — chart-matched to the right patient
-            automatically whenever possible — so you can weigh in with real clinical judgment
-            before they head to urgent care.
+            automatically whenever possible.
+          </p>
+          <p className="text-[13px] text-[#1A1A2E] mt-3 leading-relaxed">
+            <span className="font-semibold">It's also a high-conversion referral channel.</span>{' '}
+            Most inquiries end with you offering an appointment right in your text reply — turning
+            a parent's worried AI search into a booked visit with almost no friction. If the
+            issue is something you can handle by message, the consult itself is a billable
+            encounter too.
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={load} loading={loading}>
@@ -110,7 +116,7 @@ export function AdminAiInbox() {
           {[
             { n: 1, t: 'Parent submits', d: 'They paste their AI chat at your public link. It arrives here; you + any other on-duty MD/PNP get a text + email alert.' },
             { n: 2, t: 'Claim it', d: "Tap Claim on the one you'll take so the rest of the team knows it's yours — no two providers working the same message." },
-            { n: 3, t: 'Text the parent', d: 'Reply from your usual HIPAA-safe texting line (iPlum, etc.). The parent gets a real clinical take on what their AI told them.' },
+            { n: 3, t: 'Reply + book or message-consult', d: 'Text the parent back from your usual HIPAA-safe line. Most of the time you offer an appointment — a worried AI search turns into a booked visit. If it is a message-only consult, that visit type is billable too.' },
             { n: 4, t: 'Resolve + note', d: 'Mark resolved with a one-line note — what you told the parent, whether you booked a visit. The trail stays in the chart.' },
           ].map(s => (
             <div key={s.n} className="flex gap-3">
