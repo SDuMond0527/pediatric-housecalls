@@ -950,6 +950,7 @@ export interface AiInquiry {
   child_id: string | null
   match_status: 'matched' | 'unmatched' | 'ambiguous'
   claimed_at: string | null
+  claimed_by_provider_id: string | null
   claimed_by_name: string | null
   resolved_at: string | null
   resolved_by_name: string | null

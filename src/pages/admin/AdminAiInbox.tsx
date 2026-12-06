@@ -133,7 +133,7 @@ export function AdminAiInbox() {
       <div className="space-y-3">
         {rows.map(r => {
           const isOpen = expanded === r.id
-          const isMine = r.claimed_at && myProviderId && r['claimed_by_provider_id' as keyof AiInquiry] === myProviderId
+          const isMine = !!(r.claimed_at && myProviderId && r.claimed_by_provider_id === myProviderId)
           const claimedBySomeoneElse = !!r.claimed_at && !isMine
           return (
             <div key={r.id} className="bg-white border border-[#E8E8E4] rounded-xl overflow-hidden">
