@@ -45,6 +45,48 @@ export function AiInquiry() {
     } catch {}
   }, [parentName, parentPhone, childFirst, childLast, childDob, inquiryText])
 
+  // Auto-paste on first user interaction — the only way to approximate
+  // "fully automatic" without violating browser clipboard sandboxing.
+  // If the parent copied the chat BEFORE tapping the link, the chat box
+  // fills itself as soon as they tap anywhere on the page. If their
+  // clipboard is empty or holds something unrelated-looking, we silently
+  // no-op and the manual paste button stays as the backup.
+  useEffect(() => {
+    let handled = false
+    const tryPaste = async () => {
+      if (handled) return
+      handled = true
+      if (inquiryText && inquiryText.trim()) return
+      try {
+        if (!navigator.clipboard?.readText) return
+        const text = await navigator.clipboard.readText()
+        const trimmed = (text ?? '').trim()
+        // Guard: only auto-fill when the clipboard has something that
+        // plausibly came from an AI chat. Too-short strings are almost
+        // certainly a random snippet (a phone number, a URL, etc.) and
+        // shouldn't get silently dropped into the clinical field.
+        if (trimmed.length >= 40) {
+          setInquiryText(trimmed)
+          setPasteState('pasted')
+          window.setTimeout(() => setPasteState('idle'), 2000)
+        }
+      } catch {
+        // Permission denied / Safari private mode / etc. Silent — the
+        // manual paste button handles this case.
+      }
+    }
+    document.addEventListener('click', tryPaste, { once: true })
+    document.addEventListener('touchstart', tryPaste, { once: true })
+    document.addEventListener('focusin', tryPaste, { once: true })
+    return () => {
+      document.removeEventListener('click', tryPaste)
+      document.removeEventListener('touchstart', tryPaste)
+      document.removeEventListener('focusin', tryPaste)
+    }
+    // We only want this to arm ONCE per page load. Deliberately empty deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function pasteFromClipboard() {
     try {
       if (!navigator.clipboard?.readText) throw new Error('clipboard not supported')
