@@ -190,26 +190,26 @@ export function AiInquiry() {
         </div>
 
         {/* On-duty indicator — tells the parent whether a provider is
-            actively monitoring the inbox right now or when the next one
-            comes on. Hidden until the status loads so the page doesn't
-            flicker. */}
+            actively monitoring the inbox right now, or when the next one
+            comes on. We deliberately do NOT promise a reply-speed
+            expectation ("within an hour", etc.) — only the on-duty
+            count and the scheduled next-available start. Sara 2026-12-06. */}
         {duty && (
           duty.on_duty_count > 0 ? (
             <div className="bg-[#EEEDFE] border border-[#7F77DD]/20 rounded-xl p-3 mb-4 flex items-start gap-3">
               <UserCheck size={17} className="text-[#3C3489] flex-shrink-0 mt-0.5" />
               <div className="text-[13px] text-[#3C3489] leading-snug">
-                <span className="font-semibold">{duty.on_duty_count} {duty.on_duty_count === 1 ? 'provider is' : 'providers are'} on duty now.</span>{' '}
-                Most replies come back within an hour.
+                <span className="font-semibold">{duty.on_duty_count} {duty.on_duty_count === 1 ? 'provider is' : 'providers are'} on duty now.</span>
               </div>
             </div>
           ) : (
             <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-xl p-3 mb-4 flex items-start gap-3">
               <Clock size={17} className="text-[#92400E] flex-shrink-0 mt-0.5" />
               <div className="text-[13px] text-[#78350F] leading-snug">
-                <span className="font-semibold">No providers are on duty at this moment.</span>{' '}
+                <span className="font-semibold">No providers are on duty at the moment.</span>{' '}
                 {duty.next_available_time
                   ? `The next provider available to field this message will be on at ${duty.next_available_time}.`
-                  : 'Your message is safe in the queue — the next provider on duty will pick it up as soon as they log on.'}
+                  : 'Your message is safe in the queue — a provider will pick it up when they\'re next on.'}
               </div>
             </div>
           )
