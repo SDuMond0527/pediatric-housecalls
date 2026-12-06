@@ -1,7 +1,9 @@
-import { useState } from 'react'
-import { Check, Loader2, Shield } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Check, Loader2, Shield, ClipboardPaste } from 'lucide-react'
 import { submitAiInquiry } from '../../lib/api'
 import { PRACTICE_NAME } from '../../lib/practice'
+
+const DRAFT_KEY = 'phc_ai_inquiry_draft_v1'
 
 const inputCls = 'w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[14px] focus:outline-none focus:border-[#7F77DD] bg-white'
 const labelCls = 'block text-[12px] font-medium text-[#1A1A2E] mb-1.5'
@@ -17,6 +19,50 @@ export function AiInquiry() {
   const [childLast, setChildLast] = useState('')
   const [childDob, setChildDob] = useState('')
   const [inquiryText, setInquiryText] = useState('')
+  const [pasteState, setPasteState] = useState<'idle' | 'pasted' | 'blocked'>('idle')
+
+  // Auto-save the form to sessionStorage so a parent can bounce back to
+  // their AI tab to copy the chat without losing what they've typed.
+  // Sara 2026-12-06 — she hit this exact flow during testing.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(DRAFT_KEY)
+      if (!raw) return
+      const d = JSON.parse(raw)
+      if (d.parentName) setParentName(d.parentName)
+      if (d.parentPhone) setParentPhone(d.parentPhone)
+      if (d.childFirst) setChildFirst(d.childFirst)
+      if (d.childLast) setChildLast(d.childLast)
+      if (d.childDob) setChildDob(d.childDob)
+      if (d.inquiryText) setInquiryText(d.inquiryText)
+    } catch {}
+  }, [])
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+        parentName, parentPhone, childFirst, childLast, childDob, inquiryText,
+      }))
+    } catch {}
+  }, [parentName, parentPhone, childFirst, childLast, childDob, inquiryText])
+
+  async function pasteFromClipboard() {
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('clipboard not supported')
+      const text = await navigator.clipboard.readText()
+      if (!text || !text.trim()) {
+        setPasteState('idle')
+        setErr('Nothing was on your clipboard. Copy your AI chat first, then tap this again.')
+        return
+      }
+      setInquiryText(prev => prev && prev.trim() ? `${prev}\n\n${text}` : text)
+      setPasteState('pasted')
+      setErr(null)
+      window.setTimeout(() => setPasteState('idle'), 2000)
+    } catch {
+      setPasteState('blocked')
+      setErr('Your browser blocked the paste button. You can long-press the big text box below and tap Paste manually.')
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -41,6 +87,7 @@ export function AiInquiry() {
         inquiry_text: inquiryText.trim(),
       })
       setDone({ matched: resp.matched })
+      try { sessionStorage.removeItem(DRAFT_KEY) } catch {}
     } catch (e: any) {
       setErr(e?.message ?? 'Something went wrong. Please try again, or text us directly.')
     } finally {
@@ -123,7 +170,20 @@ export function AiInquiry() {
             </div>
 
             <div>
-              <label className={labelCls}>Paste your AI chat below</label>
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <label className="text-[12px] font-medium text-[#1A1A2E]">Paste your AI chat below</label>
+                <button
+                  type="button"
+                  onClick={pasteFromClipboard}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold border transition-colors ${
+                    pasteState === 'pasted'
+                      ? 'bg-[#E1F5EE] border-[#1D9E75]/30 text-[#085041]'
+                      : 'bg-[#EEEDFE] border-[#7F77DD]/20 text-[#3C3489] hover:bg-[#DCDAFC]'
+                  }`}
+                >
+                  {pasteState === 'pasted' ? (<><Check size={13} /> Pasted</>) : (<><ClipboardPaste size={13} /> Paste from clipboard</>)}
+                </button>
+              </div>
               <textarea
                 className={`${inputCls} min-h-[180px] font-mono`}
                 value={inquiryText}
@@ -131,8 +191,9 @@ export function AiInquiry() {
                 placeholder="Paste the whole conversation here — the provider will see exactly what you discussed."
                 required
               />
-              <p className="text-[11px] text-[#555] mt-1.5">
-                Tip: include the question you asked AND the answer you got back, so the provider has the full picture.
+              <p className="text-[11px] text-[#555] mt-1.5 leading-relaxed">
+                <strong>Haven't copied your chat yet?</strong> Switch back to the AI app, select the conversation, copy it,
+                then come back here and tap <em>Paste from clipboard</em> — the info you've already typed above will still be here.
               </p>
             </div>
 
