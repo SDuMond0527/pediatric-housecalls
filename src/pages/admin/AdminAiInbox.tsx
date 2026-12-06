@@ -85,17 +85,43 @@ export function AdminAiInbox() {
 
   return (
     <div className="max-w-5xl mx-auto p-6 space-y-4">
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="max-w-2xl">
           <h1 className="font-display text-2xl font-medium text-[#1A1A2E]">AI Inquiry inbox</h1>
-          <p className="text-[13px] text-[#1A1A2E] mt-1 max-w-xl">
-            Parents submit their AI chats via the public <code className="px-1.5 py-0.5 bg-[#FAFAF8] rounded text-[12px] border border-[#E8E8E4]">/ai-inquiry</code> link.
-            Claim one to work it, resolve it once you've replied.
+          <p className="text-[13px] text-[#1A1A2E] mt-2 leading-relaxed">
+            When a parent asks ChatGPT, Claude, or any AI about their child's symptoms, they can
+            paste the conversation into a secure HIPAA-compliant link and send it straight to your
+            clinical team. Each submission lands here — chart-matched to the right patient
+            automatically whenever possible — so you can weigh in with real clinical judgment
+            before they head to urgent care.
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={load} loading={loading}>
           <RefreshCw size={13} /> Refresh
         </Button>
+      </div>
+
+      {/* How-it-works strip — surfaces the four-step provider workflow
+          so first-time GoRoam visitors browsing the demo understand what
+          they'd be doing in this inbox without having to read docs. */}
+      <div className="bg-[#FAFAF8] border border-[#E8E8E4] rounded-xl p-4">
+        <div className="text-[11px] font-semibold text-[#555] uppercase tracking-wider mb-3">How it works</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { n: 1, t: 'Parent submits', d: 'They paste their AI chat at your public link. It arrives here; you + any other on-duty MD/PNP get a text + email alert.' },
+            { n: 2, t: 'Claim it', d: "Tap Claim on the one you'll take so the rest of the team knows it's yours — no two providers working the same message." },
+            { n: 3, t: 'Text the parent', d: 'Reply from your usual HIPAA-safe texting line (iPlum, etc.). The parent gets a real clinical take on what their AI told them.' },
+            { n: 4, t: 'Resolve + note', d: 'Mark resolved with a one-line note — what you told the parent, whether you booked a visit. The trail stays in the chart.' },
+          ].map(s => (
+            <div key={s.n} className="flex gap-3">
+              <div className="w-6 h-6 rounded-full bg-[#EEEDFE] text-[#3C3489] text-[12px] font-semibold flex items-center justify-center flex-shrink-0">{s.n}</div>
+              <div>
+                <div className="text-[13px] font-semibold text-[#1A1A2E] leading-snug">{s.t}</div>
+                <div className="text-[12px] text-[#555] leading-snug mt-0.5">{s.d}</div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Tabs */}
