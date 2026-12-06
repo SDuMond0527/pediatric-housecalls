@@ -17,6 +17,41 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { neon } from '@neondatabase/serverless'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
+// ── Inline send helpers (duplicated from api/notifications.ts because
+// Vercel disallows api/lib shared imports). Keep in sync if the
+// notifications.ts versions change signature.
+const RESEND_API_KEY    = process.env.RESEND_API_KEY || ''
+const FROM_EMAIL        = process.env.FROM_EMAIL || 'billing@phcbooking.com'
+const TWILIO_SID        = process.env.TWILIO_ACCOUNT_SID || ''
+const TWILIO_API_KEY    = process.env.TWILIO_API_KEY_SID || ''
+const TWILIO_API_SECRET = process.env.TWILIO_API_KEY_SECRET || ''
+const TWILIO_FROM       = process.env.TWILIO_FROM_NUMBER || ''
+const PORTAL_URL        = process.env.PORTAL_URL || 'https://phc-team.com'
+
+async function sendEmail(to: string, subject: string, html: string, fromName = 'Pediatric Housecalls') {
+  if (!RESEND_API_KEY || RESEND_API_KEY === 'PLACEHOLDER' || !to) return
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: `${fromName} <${FROM_EMAIL}>`, to, subject, html }),
+  })
+  if (!res.ok) throw new Error(`email failed: ${await res.text()}`)
+}
+
+async function sendSMS(to: string, body: string) {
+  if (!TWILIO_SID || !TWILIO_API_KEY || !to) return
+  const formData = new URLSearchParams({ From: TWILIO_FROM, To: to, Body: body })
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_SID}/Messages.json`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${TWILIO_API_KEY}:${TWILIO_API_SECRET}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: formData,
+  })
+  if (!res.ok) throw new Error(`sms failed: ${await res.text()}`)
+}
+
 async function verifyToken(authHeader: string | undefined): Promise<string> {
   if (!authHeader?.startsWith('Bearer ')) throw new Error('Missing token')
   const token = authHeader.slice(7)
@@ -65,6 +100,93 @@ async function bootstrap(sql: any) {
 
 function normalizePhone(raw: string): string {
   return String(raw ?? '').replace(/\D/g, '')
+}
+
+// Returns the current time as 'HH:MM:SS' in the practice's local time
+// zone. Visit-type start/end times are stored as TIME columns which
+// Postgres compares in its own TZ; we normalize here to keep the check
+// correct regardless of the Vercel region. Defaulting to America/New_York
+// matches every PHC-hosted practice today — if GoRoam goes multi-TZ we
+// surface the practice TZ on the row and read it here instead.
+function nowHHMMSSLocal(tz = 'America/New_York'): string {
+  const now = new Date()
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(now)
+  const h = parts.find(p => p.type === 'hour')?.value ?? '00'
+  const m = parts.find(p => p.type === 'minute')?.value ?? '00'
+  const s = parts.find(p => p.type === 'second')?.value ?? '00'
+  const hh = h === '24' ? '00' : h
+  return `${hh}:${m}:${s}`
+}
+
+// Pretty-print a 'HH:MM:SS' TIME string to '8:30 AM' for the parent-
+// facing count display.
+function formatTimeDisplay(hhmmss: string | null): string {
+  if (!hhmmss) return ''
+  const m = /^(\d{1,2}):(\d{2})/.exec(hhmmss)
+  if (!m) return hhmmss
+  let h = parseInt(m[1], 10)
+  const min = m[2]
+  const ampm = h >= 12 ? 'PM' : 'AM'
+  h = h % 12
+  if (h === 0) h = 12
+  return `${h}:${min} ${ampm}`
+}
+
+const AI_INBOX_VISIT_TYPE = 'AI inbox duty'
+
+// Resolve who's on duty for AI inbox right now in the caller's practice.
+// A provider is on duty iff:
+//   - role IN ('MD','PNP') AND is_active
+//   - a visit_type_availability row exists for 'AI inbox duty' with
+//     is_active = true AND nowLocal is between start_time and end_time
+// Returns the raw provider rows (for the notification fanout) and a
+// second query shape (next earliest start_time) for the parent "next
+// available" display.
+async function queryOnDutyProviders(sql: any, practiceId: string) {
+  const nowStr = nowHHMMSSLocal()
+  const onDuty = await sql`
+    SELECT p.id, p.name, p.email, p.phone
+    FROM providers p
+    JOIN visit_type_availability vta ON vta.provider_id = p.id
+    WHERE p.practice_id = ${practiceId}::uuid
+      AND p.is_active = true
+      AND p.role IN ('MD','PNP')
+      AND vta.visit_type = ${AI_INBOX_VISIT_TYPE}
+      AND vta.is_active = true
+      AND ${nowStr}::time BETWEEN vta.start_time AND vta.end_time
+  `
+  return onDuty
+}
+
+async function queryNextAvailableStart(sql: any, practiceId: string): Promise<string | null> {
+  const nowStr = nowHHMMSSLocal()
+  // Earliest future-today start among providers eligible for AI inbox.
+  // If none remain today, return the earliest start overall (tomorrow).
+  const laterToday = await sql`
+    SELECT MIN(vta.start_time)::text AS t
+    FROM providers p
+    JOIN visit_type_availability vta ON vta.provider_id = p.id
+    WHERE p.practice_id = ${practiceId}::uuid
+      AND p.is_active = true
+      AND p.role IN ('MD','PNP')
+      AND vta.visit_type = ${AI_INBOX_VISIT_TYPE}
+      AND vta.is_active = true
+      AND vta.start_time > ${nowStr}::time
+  `
+  if (laterToday[0]?.t) return laterToday[0].t as string
+  const anyStart = await sql`
+    SELECT MIN(vta.start_time)::text AS t
+    FROM providers p
+    JOIN visit_type_availability vta ON vta.provider_id = p.id
+    WHERE p.practice_id = ${practiceId}::uuid
+      AND p.is_active = true
+      AND p.role IN ('MD','PNP')
+      AND vta.visit_type = ${AI_INBOX_VISIT_TYPE}
+      AND vta.is_active = true
+  `
+  return (anyStart[0]?.t as string | null) ?? null
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -139,10 +261,81 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       )
       RETURNING id
     `
+
+    // Notification fanout — on-duty MDs / PNPs only. SMS stays PHI-safe
+    // (generic nudge + inbox link, no identifiers) per the standing
+    // rule; email can include the parent's name + the matched child
+    // chart details since Resend has a BAA. Fire and forget — the
+    // parent's response shouldn't block on the mail/SMS vendors.
+    ;(async () => {
+      try {
+        const onDuty = await queryOnDutyProviders(sql, practiceId)
+        if (onDuty.length === 0) return
+        const [practice] = await sql`SELECT name FROM practices WHERE id = ${practiceId}::uuid LIMIT 1`
+        const practiceName = (practice?.name as string) ?? 'Pediatric Housecalls'
+        const inboxUrl = `${PORTAL_URL}/admin/ai-inbox`
+        const childLine = matchedChildId
+          ? `${fn} ${ln} (DOB ${dob})`
+          : `${fn} ${ln} (DOB ${dob}) — chart not matched automatically`
+        const previewText = txt.length > 400 ? `${txt.slice(0, 400).trim()}…` : txt
+        const smsBody = `${practiceName}: New AI chat inquiry waiting in the inbox. Open: ${inboxUrl}`
+        const emailSubject = `New AI chat inquiry from ${pn}`
+        const buildHtml = (toName: string) => `<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#FAFAF8;font-family:'DM Sans',system-ui,sans-serif;color:#1A1A2E;">
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px;">
+<table width="100%" style="max-width:560px;background:#fff;border-radius:16px;border:1px solid #E8E8E4;overflow:hidden;">
+<tr><td style="background:#1A1A2E;padding:24px 28px;">
+  <div style="font-size:12px;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">New AI chat inquiry</div>
+  <div style="font-size:18px;font-weight:600;color:#fff;">You're on duty — a parent needs a reply</div>
+</td></tr>
+<tr><td style="padding:24px 28px;font-size:14px;line-height:1.55;">
+  <p style="margin:0 0 16px 0;">Hi ${toName || 'provider'},</p>
+  <p style="margin:0 0 16px 0;">${pn} just sent in a chat they had with an AI about ${childLine}.</p>
+  <table width="100%" style="background:#FAFAF8;border:1px solid #E8E8E4;border-radius:10px;margin-bottom:16px;">
+    <tr><td style="padding:12px 14px;font-size:12px;color:#555;text-transform:uppercase;letter-spacing:0.04em;">Parent's chat (preview)</td></tr>
+    <tr><td style="padding:0 14px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#1A1A2E;white-space:pre-wrap;">${previewText.replace(/</g, '&lt;')}</td></tr>
+  </table>
+  <p style="margin:0 0 16px 0;">
+    <a href="${inboxUrl}" style="display:inline-block;background:#7F77DD;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:500;">Open the inbox and claim</a>
+  </p>
+  <p style="margin:0;font-size:12px;color:#555;">You're receiving this because your Availability shows you on "AI inbox duty" right now. Adjust your hours on the Availability tab anytime.</p>
+</td></tr>
+</table></td></tr></table></body></html>`
+
+        await Promise.all(onDuty.map(async (p: any) => {
+          const sends: Promise<unknown>[] = []
+          if (p.email) sends.push(sendEmail(p.email, emailSubject, buildHtml(p.name)).catch(e => console.error('[ai-inquiries] provider email failed:', p.email, e?.message)))
+          if (p.phone) sends.push(sendSMS(p.phone, smsBody).catch(e => console.error('[ai-inquiries] provider SMS failed:', p.phone, e?.message)))
+          await Promise.allSettled(sends)
+        }))
+      } catch (fanoutErr: any) {
+        console.error('[ai-inquiries] notification fanout failed (non-fatal):', fanoutErr?.message)
+      }
+    })()
+
     return res.status(201).json({ ok: true, id: row.id, matched: matchStatus === 'matched' })
   }
 
   if (req.method === 'GET') {
+    // Public on-duty count — no auth required, practice from env. Drives the
+    // "N providers on duty now / next available at X" copy on the parent
+    // submit page so families know whether they'll get a prompt reply.
+    if (String(req.query.on_duty_count ?? '') === '1') {
+      const practiceId = process.env.VITE_PRACTICE_ID
+      if (!practiceId) return res.status(500).json({ error: 'Practice not configured' })
+      try {
+        const onDuty = await queryOnDutyProviders(sql, practiceId)
+        const nextStart = await queryNextAvailableStart(sql, practiceId)
+        return res.status(200).json({
+          on_duty_count: onDuty.length,
+          next_available_time: nextStart ? formatTimeDisplay(nextStart) : null,
+        })
+      } catch (e: any) {
+        console.error('[ai-inquiries on_duty_count] failed:', e?.message)
+        return res.status(200).json({ on_duty_count: 0, next_available_time: null })
+      }
+    }
+
     // Admin list — auth required.
     let sub: string
     try { sub = await verifyToken(req.headers.authorization) }

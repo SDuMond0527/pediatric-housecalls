@@ -123,6 +123,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     console.error('[practice-visit-types] ear-piercing self-heal failed:', e?.message)
   }
 
+  // AI inbox duty — practice-wide visit type for MDs/PNPs to signal
+  // they're available to field AI chat inquiries. Seeded unconditionally
+  // (no flag gate) but allowed_roles = ['MD','PNP'] so RNs/CMAs never
+  // see it in Availability. Providers configure hours via the standard
+  // visit_type_availability editor; the AI inquiry endpoint reads those
+  // rows to decide who's on-duty. Sara 2026-12-06 Phase 1B.
+  try {
+    const AI_INBOX = 'AI inbox duty'
+    const [existing] = await sql`
+      SELECT id, allowed_roles FROM practice_visit_types
+      WHERE practice_id = ${practiceId}::uuid AND visit_type = ${AI_INBOX}
+      LIMIT 1`
+    if (!existing) {
+      await sql`
+        INSERT INTO practice_visit_types
+          (practice_id, visit_type, base_price, badge_label, badge_color, badge_text_color,
+           duration_minutes, lead_minutes, has_convenience_fee, per_child_extra_minutes,
+           is_in_home, is_cpr, is_active, sort_order, allowed_roles)
+        VALUES
+          (${practiceId}::uuid, ${AI_INBOX}, 0, 'AI inbox', '#EEEDFE', '#3C3489',
+           0, 0, false, 0, false, false, true, 90, ARRAY['MD','PNP']::text[])`
+    } else if (!existing.allowed_roles || (existing.allowed_roles as string[]).length === 0) {
+      await sql`
+        UPDATE practice_visit_types
+        SET allowed_roles = ARRAY['MD','PNP']::text[]
+        WHERE id = ${existing.id}::uuid`
+    }
+  } catch (e: any) {
+    console.error('[practice-visit-types] ai-inbox-duty self-heal failed:', e?.message)
+  }
+
   const rows = await sql`
     SELECT * FROM practice_visit_types
     WHERE practice_id = ${practiceId}::uuid AND is_active = true

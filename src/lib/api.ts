@@ -961,6 +961,14 @@ export interface AiInquiry {
   matched_chart_number: string | null
 }
 
+export interface AiOnDutyStatus {
+  on_duty_count: number
+  next_available_time: string | null
+}
+
+export const getAiOnDutyStatus = () =>
+  publicFetch<AiOnDutyStatus>('/api/ai-inquiries?on_duty_count=1')
+
 export const submitAiInquiry = (body: {
   parent_name: string
   parent_phone: string

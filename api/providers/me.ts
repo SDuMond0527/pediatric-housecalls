@@ -25,6 +25,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!sub) return res.status(401).json({ error: 'No sub in token' })
 
     const sql = neon(dbUrl)
+
     // Join practice so the client gets the practice display name
     // alongside the provider object. Multi-tenant seam: the sidebar
     // header shows practice_name per-user instead of the build-time

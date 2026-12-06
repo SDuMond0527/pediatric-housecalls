@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Check, Loader2, Shield, ClipboardPaste } from 'lucide-react'
-import { submitAiInquiry } from '../../lib/api'
+import { Check, Loader2, Shield, ClipboardPaste, UserCheck, Clock } from 'lucide-react'
+import { submitAiInquiry, getAiOnDutyStatus, type AiOnDutyStatus } from '../../lib/api'
 import { PRACTICE_NAME } from '../../lib/practice'
 
 const DRAFT_KEY = 'phc_ai_inquiry_draft_v1'
@@ -20,6 +20,19 @@ export function AiInquiry() {
   const [childDob, setChildDob] = useState('')
   const [inquiryText, setInquiryText] = useState('')
   const [pasteState, setPasteState] = useState<'idle' | 'pasted' | 'blocked'>('idle')
+  const [duty, setDuty] = useState<AiOnDutyStatus | null>(null)
+
+  // Fetch the on-duty count on load so the parent sees whether anyone's
+  // actively on the inbox right now or when the next provider will be
+  // available. Public endpoint — no auth. Fails quietly if the lookup
+  // errors; we'd rather show nothing than block the submit page.
+  useEffect(() => {
+    let cancelled = false
+    getAiOnDutyStatus()
+      .then(d => { if (!cancelled) setDuty(d) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   // Auto-save the form to sessionStorage so a parent can bounce back to
   // their AI tab to copy the chat without losing what they've typed.
@@ -175,6 +188,32 @@ export function AiInquiry() {
             and only visible to our clinical team — the same secure infrastructure as our patient portal.
           </div>
         </div>
+
+        {/* On-duty indicator — tells the parent whether a provider is
+            actively monitoring the inbox right now or when the next one
+            comes on. Hidden until the status loads so the page doesn't
+            flicker. */}
+        {duty && (
+          duty.on_duty_count > 0 ? (
+            <div className="bg-[#EEEDFE] border border-[#7F77DD]/20 rounded-xl p-3 mb-4 flex items-start gap-3">
+              <UserCheck size={17} className="text-[#3C3489] flex-shrink-0 mt-0.5" />
+              <div className="text-[13px] text-[#3C3489] leading-snug">
+                <span className="font-semibold">{duty.on_duty_count} {duty.on_duty_count === 1 ? 'provider is' : 'providers are'} on duty now.</span>{' '}
+                Most replies come back within an hour.
+              </div>
+            </div>
+          ) : (
+            <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-xl p-3 mb-4 flex items-start gap-3">
+              <Clock size={17} className="text-[#92400E] flex-shrink-0 mt-0.5" />
+              <div className="text-[13px] text-[#78350F] leading-snug">
+                <span className="font-semibold">No providers are on duty at this moment.</span>{' '}
+                {duty.next_available_time
+                  ? `The next provider available to field this message will be on at ${duty.next_available_time}.`
+                  : 'Your message is safe in the queue — the next provider on duty will pick it up as soon as they log on.'}
+              </div>
+            </div>
+          )
+        )}
 
         <div className="bg-white border border-[#E8E8E4] rounded-xl shadow-sm p-6">
           <h1 className="font-display text-lg font-medium text-[#1A1A2E] mb-2">Send us your AI chat</h1>
