@@ -47,7 +47,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!existing) return res.status(404).json({ error: 'Inquiry not found' })
 
   if (action === 'claim') {
-    if (existing.claimed_by_provider_id && existing.claimed_by_provider_id !== provider.id) {
+    // String-compare both sides to defend against any UUID type-widening
+    // the driver might do on one side vs the other. The earlier strict
+    // !== check was firing a false 409 on unclaimed rows — logging the
+    // raw values in case it happens again so we can see exactly what
+    // the driver returned.
+    const existingClaimer = existing.claimed_by_provider_id == null ? null : String(existing.claimed_by_provider_id)
+    const me = String(provider.id)
+    if (existingClaimer && existingClaimer !== me) {
+      console.error('[ai-inquiries claim] rejecting as already claimed', {
+        inquiryId,
+        existingClaimer,
+        me,
+        claimedByName: (existing as any).claimed_by_name,
+      })
       return res.status(409).json({ error: 'Already claimed by another provider. Refresh to see the latest.' })
     }
     const [row] = await sql`
