@@ -48,6 +48,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try { await sql`ALTER TABLE results ADD COLUMN IF NOT EXISTS diagnosis_id uuid` } catch {}
   try { await sql`ALTER TABLE results ADD COLUMN IF NOT EXISTS diagnosis_label text` } catch {}
   try { await sql`ALTER TABLE results ADD COLUMN IF NOT EXISTS plan text` } catch {}
+  // Clinical document columns — short-form fields for referral summaries,
+  // outside records, etc. Not applicable to pathology / lab results, which
+  // use the specimen_* / test_* columns. Sara 2026-12-07.
+  try { await sql`ALTER TABLE results ADD COLUMN IF NOT EXISTS title text` } catch {}
+  try { await sql`ALTER TABLE results ADD COLUMN IF NOT EXISTS description text` } catch {}
   const [provider] = await sql`SELECT id, practice_id FROM providers WHERE cognito_sub = ${sub} LIMIT 1`
   if (!provider) return res.status(403).json({ error: 'Provider not found' })
   const practiceId = provider.practice_id as string
@@ -99,9 +104,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'POST') {
     const body = (req.body ?? {}) as Record<string, any>
     const type = String(body.type ?? '').trim()
-    if (type !== 'pathology' && type !== 'lab') {
-      return res.status(400).json({ error: "type must be 'pathology' or 'lab'" })
+    if (type !== 'pathology' && type !== 'lab' && type !== 'document') {
+      return res.status(400).json({ error: "type must be 'pathology', 'lab', or 'document'" })
     }
+    // Documents skip the pending_review workflow since they aren't actionable
+    // clinical results — they're just paperwork filed in the chart (referral
+    // summaries, outside records, etc.). Pathology / lab continue to default
+    // to pending_review so the ordering provider sees them in the inbox.
+    // Sara 2026-12-07.
+    const defaultStatus = type === 'document' ? 'filed' : (body.status ?? 'pending_review')
     if (!body.patient_profile_id && !body.child_id) {
       return res.status(400).json({ error: 'patient_profile_id or child_id required' })
     }
@@ -110,17 +121,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const [row] = await sql`
       INSERT INTO results (
         practice_id, patient_profile_id, child_id, encounter_note_id,
-        type, specimen_date, specimen_type, specimen_site,
+        type, status, specimen_date, specimen_type, specimen_site,
         source_lab, source_provider, report_text, report_pdf_url,
         margins_status, breslow_depth_mm, clark_level,
         test_name, result_value, result_unit, reference_range, abnormal_flag,
-        icd10_codes, created_by_provider_id
+        icd10_codes, title, description, created_by_provider_id
       ) VALUES (
         ${practiceId}::uuid,
         ${body.patient_profile_id ?? null}::uuid,
         ${body.child_id ?? null}::uuid,
         ${body.encounter_note_id ?? null}::uuid,
         ${type},
+        ${defaultStatus},
         ${toDate(body.specimen_date)}::date,
         ${body.specimen_type ?? null},
         ${body.specimen_site ?? null},
@@ -137,6 +149,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ${body.reference_range ?? null},
         ${body.abnormal_flag ?? null},
         ${Array.isArray(body.icd10_codes) ? body.icd10_codes : null}::text[],
+        ${body.title ?? null},
+        ${body.description ?? null},
         ${providerId}::uuid
       )
       RETURNING id`

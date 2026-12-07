@@ -2413,7 +2413,7 @@ export const getDoseSpotNotifications = () =>
 // Sara 2026-11-15. One table underneath, two UX surfaces on top
 // (Pathology tab + Labs tab on the patient chart, and two
 // corresponding top-nav inboxes).
-export type ResultType = 'pathology' | 'lab'
+export type ResultType = 'pathology' | 'lab' | 'document'
 export type ResultStatus = 'pending_review' | 'signed' | 'acknowledged'
 export interface ResultRow {
   id: string

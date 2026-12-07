@@ -163,10 +163,10 @@ export function PatientChart() {
   // Sara 2026-11-16.
   const initialTab = (() => {
     const t = new URLSearchParams(window.location.search).get('tab')
-    const valid = ['overview', 'appointments', 'encounters', 'prescribe', 'labs', 'radiology', 'growth', 'vaccines', 'medical_history', 'billing', 'communications', 'pathology_results', 'lab_results'] as const
+    const valid = ['overview', 'appointments', 'encounters', 'prescribe', 'labs', 'radiology', 'growth', 'vaccines', 'medical_history', 'billing', 'communications', 'pathology_results', 'lab_results', 'documents'] as const
     return (valid as readonly string[]).includes(t ?? '') ? (t as any) : 'overview'
   })()
-  const [activeTab, setActiveTab] = useState<'overview' | 'appointments' | 'encounters' | 'prescribe' | 'labs' | 'radiology' | 'growth' | 'vaccines' | 'medical_history' | 'billing' | 'communications' | 'pathology_results' | 'lab_results'>(initialTab)
+  const [activeTab, setActiveTab] = useState<'overview' | 'appointments' | 'encounters' | 'prescribe' | 'labs' | 'radiology' | 'growth' | 'vaccines' | 'medical_history' | 'billing' | 'communications' | 'pathology_results' | 'lab_results' | 'documents'>(initialTab)
   // Billing tab: log-book of every claim + statement for this child.
   // Loaded lazily on first tab visit to avoid a round-trip on every
   // chart open — same pattern as `labsLoaded` below.
@@ -263,6 +263,8 @@ export function PatientChart() {
   const [pathologyLoaded, setPathologyLoaded] = useState(false)
   const [labResults, setLabResults] = useState<any[]>([])
   const [labResultsLoaded, setLabResultsLoaded] = useState(false)
+  const [documentResults, setDocumentResults] = useState<any[]>([])
+  const [documentsLoaded, setDocumentsLoaded] = useState(false)
   const [resultsActionBusy, setResultsActionBusy] = useState<string | null>(null)
   const [orderFormOpen, setOrderFormOpen] = useState(false)
   const [orderTests, setOrderTests] = useState<{ code: string; name: string }[]>([])
@@ -321,6 +323,14 @@ export function PatientChart() {
       setLabResults(data ?? [])
       setLabResultsLoaded(true)
     } catch { setLabResultsLoaded(true) }
+  }
+  async function loadDocumentResults() {
+    if (!childId) return
+    try {
+      const data = await getResults({ type: 'document', child_id: childId, limit: 200 })
+      setDocumentResults(data ?? [])
+      setDocumentsLoaded(true)
+    } catch { setDocumentsLoaded(true) }
   }
   async function signChartResult(_id: string, _type: 'pathology' | 'lab') {
     // Sign is no longer available from the chart Results tab — the
@@ -631,6 +641,7 @@ export function PatientChart() {
     // unified results table.
     ...(settings.uses_results_module   ? [{ key: 'pathology_results' as const, label: 'Pathology', count: pathologyResults.length || null }] : []),
     ...(settings.uses_results_module   ? [{ key: 'lab_results'       as const, label: 'Labs',      count: labResults.length       || null }] : []),
+    ...(settings.uses_results_module   ? [{ key: 'documents'          as const, label: 'Documents', count: documentResults.length  || null }] : []),
     { key: 'communications' as const, label: 'Communications', count: comms.length || null },
     { key: 'billing' as const,  label: 'Billing',   count: billingEntries.length || null },
     ...(showGrowthTab ? [{ key: 'growth' as const, label: 'Growth Chart', count: null }] : []),
@@ -1001,6 +1012,7 @@ export function PatientChart() {
                 if (tab.key === 'communications' && !commsLoaded) loadCommunications()
                 if (tab.key === 'pathology_results' && !pathologyLoaded) loadPathologyResults()
                 if (tab.key === 'lab_results' && !labResultsLoaded) loadLabResults()
+                if (tab.key === 'documents' && !documentsLoaded) loadDocumentResults()
                 if (tab.key === 'billing' && !billingLoaded) loadBilling()
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors ${
@@ -2781,6 +2793,14 @@ export function PatientChart() {
               />
             )}
 
+            {activeTab === 'documents' && (
+              <DocumentsTab
+                items={documentResults}
+                loaded={documentsLoaded}
+                onUpload={() => childId && navigate(`/results/document/new?child_id=${childId}`)}
+              />
+            )}
+
             {activeTab === 'communications' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -3665,6 +3685,71 @@ function ResultsTab(props: {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+// Documents tab — simpler than ResultsTab since documents are filed
+// paperwork, not clinical results awaiting review/sign. Just list +
+// upload + view. Sara 2026-12-07.
+function DocumentsTab(props: {
+  items: ResultRow[]
+  loaded: boolean
+  onUpload: () => void
+}) {
+  const { items, loaded, onUpload } = props
+  if (!loaded) {
+    return <div className="text-[13px] text-[#1A1A2E]/60 py-8 text-center">Loading…</div>
+  }
+  if (items.length === 0) {
+    return (
+      <div className="text-center bg-white rounded-xl border border-[#E8E8E4] py-12 px-6">
+        <div className="text-[13px] text-[#1A1A2E]/60 mb-2">
+          No other clinical documents on this chart yet.
+        </div>
+        <div className="text-[12px] text-[#1A1A2E]/50 mb-4">
+          Referral summaries, outside records, prior-practice notes, insurance letters — anything that isn't a lab or pathology result.
+        </div>
+        <button onClick={onUpload}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#7F77DD] text-white text-[12px] font-medium rounded-lg hover:bg-[#6B64C8]">
+          + Upload clinical document
+        </button>
+      </div>
+    )
+  }
+  const formatDate = (s: string | null | undefined) => {
+    if (!s) return '—'
+    try { return new Date(String(s) + (String(s).length <= 10 ? 'T12:00:00' : '')).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) } catch { return s ?? '—' }
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <button onClick={onUpload}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#7F77DD] text-white text-[12px] font-medium rounded-lg hover:bg-[#6B64C8]">
+          + Upload clinical document
+        </button>
+      </div>
+      {items.map(r => (
+        <div key={r.id} className="bg-white border border-[#E8E8E4] rounded-xl p-4 flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-medium text-[#1A1A2E]">{(r as any).title || 'Untitled document'}</div>
+            <div className="text-[12px] text-[#1A1A2E]/60 mt-0.5">
+              Received {formatDate((r as any).specimen_date ?? r.created_at)}
+            </div>
+            {(r as any).description && (
+              <div className="text-[13px] text-[#1A1A2E] mt-2 whitespace-pre-wrap">{(r as any).description}</div>
+            )}
+          </div>
+          <div className="flex flex-col gap-2 flex-shrink-0">
+            {r.report_pdf_url && (
+              <a href={r.report_pdf_url} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#E8E8E4] text-[12px] font-medium text-[#1A1A2E] rounded-lg hover:bg-[#F1EFE8]">
+                Open PDF
+              </a>
+            )}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }

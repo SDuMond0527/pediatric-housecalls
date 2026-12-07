@@ -17,8 +17,13 @@ export function AdminResultsUpload() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { settings } = useSettings()
-  const type: ResultType = urlType === 'labs' || urlType === 'lab' ? 'lab' : 'pathology'
-  const label = type === 'pathology' ? 'Pathology' : 'Lab'
+  const type: ResultType = urlType === 'labs' || urlType === 'lab'
+    ? 'lab'
+    : (urlType === 'document' || urlType === 'documents')
+      ? 'document'
+      : 'pathology'
+  const label = type === 'pathology' ? 'Pathology' : type === 'lab' ? 'Lab' : 'Document'
+  const isDocument = type === 'document'
   const isPediatric = settings.uses_pediatric_patients !== false
 
   // Patient picker — search as you type.
@@ -112,32 +117,50 @@ export function AdminResultsUpload() {
 
   async function save() {
     if (!patient) { setErr('Pick a patient first.'); return }
+    if (isDocument && !reportPdfUrl) { setErr('Upload the PDF before saving.'); return }
     setErr(''); setSaving(true)
     try {
       const body: any = {
         type,
         [patient.model === 'patient_profile' ? 'patient_profile_id' : 'child_id']: patient.id,
-        specimen_date: specimenDate || null,
-        specimen_type: specimenType || null,
-        specimen_site: specimenSite || null,
-        source_lab: sourceLab || null,
-        source_provider: sourceProvider || null,
-        report_text: reportText || null,
         report_pdf_url: reportPdfUrl || null,
       }
-      if (type === 'pathology') {
-        body.margins_status = marginsStatus || null
-        body.breslow_depth_mm = breslowDepth ? Number(breslowDepth) : null
-        body.clark_level = clarkLevel ? Number(clarkLevel) : null
+      if (isDocument) {
+        // Document path — short form. specimen_date becomes "received date",
+        // title + description hold the rest. Document rows land as
+        // status='filed' per the server-side default (see api/results/index.ts).
+        // They don't flow through the pending_review / signed workflow.
+        body.specimen_date = specimenDate || null
+        body.title = testName || null                // repurposed Title field (see isDocument branch below)
+        body.description = reportText || null        // repurposed Description textarea
       } else {
-        body.test_name = testName || null
-        body.result_value = resultValue || null
-        body.result_unit = resultUnit || null
-        body.reference_range = referenceRange || null
-        body.abnormal_flag = abnormalFlag || null
+        body.specimen_date = specimenDate || null
+        body.specimen_type = specimenType || null
+        body.specimen_site = specimenSite || null
+        body.source_lab = sourceLab || null
+        body.source_provider = sourceProvider || null
+        body.report_text = reportText || null
+        if (type === 'pathology') {
+          body.margins_status = marginsStatus || null
+          body.breslow_depth_mm = breslowDepth ? Number(breslowDepth) : null
+          body.clark_level = clarkLevel ? Number(clarkLevel) : null
+        } else {
+          body.test_name = testName || null
+          body.result_value = resultValue || null
+          body.result_unit = resultUnit || null
+          body.reference_range = referenceRange || null
+          body.abnormal_flag = abnormalFlag || null
+        }
       }
       await createResult(body)
-      navigate(`/results/${urlType}`)
+      // Document uploads return to the patient chart's Documents tab
+      // directly — there's no shared inbox for them (they're not clinical
+      // results that need review). Lab / path uploads go back to the inbox.
+      if (isDocument && searchParams.get('child_id')) {
+        navigate(`/chart/${searchParams.get('child_id')}?tab=documents`)
+      } else {
+        navigate(`/results/${urlType}`)
+      }
     } catch (e: any) {
       setErr(e?.message ?? 'Save failed')
     } finally {
@@ -192,7 +215,31 @@ export function AdminResultsUpload() {
           )}
         </div>
 
-        {/* Specimen / source */}
+        {/* Document fields — short form for referral summaries, outside
+            records, etc. Hides the specimen / lab / pathology sections
+            below. Sara 2026-12-07. */}
+        {isDocument && (
+          <div className="bg-white border border-[#E8E8E4] rounded-xl p-4 grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Received date</label>
+              <input type="date" value={specimenDate} onChange={e => setSpecimenDate(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Title</label>
+              <input type="text" value={testName} onChange={e => setTestName(e.target.value)}
+                placeholder="e.g. Cardiology consult summary · Mon Oct 14" className={inputCls} />
+            </div>
+            <div className="col-span-2">
+              <label className={labelCls}>Description <span className="normal-case font-normal text-[#1A1A2E]/60">(optional)</span></label>
+              <textarea value={reportText} onChange={e => setReportText(e.target.value)}
+                placeholder="Who sent it, what it covers, any follow-up needed"
+                rows={3} className={inputCls} />
+            </div>
+          </div>
+        )}
+
+        {/* Specimen / source — hidden for documents. */}
+        {!isDocument && (
         <div className="bg-white border border-[#E8E8E4] rounded-xl p-4 grid grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Specimen date</label>
@@ -219,6 +266,7 @@ export function AdminResultsUpload() {
               placeholder={type === 'pathology' ? 'Pathologist name' : 'Reviewing MD'} className={inputCls} />
           </div>
         </div>
+        )}
 
         {/* Pathology fields */}
         {type === 'pathology' && (
