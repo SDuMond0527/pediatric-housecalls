@@ -4,7 +4,15 @@ import { ChevronLeft, ChevronDown, Phone, MapPin, Stethoscope, Pill, Shield, Pen
 import { ReferralModal } from '../components/ReferralModal'
 import { format, parseISO, differenceInYears } from 'date-fns'
 import { formatApiDate } from '../lib/dateUtils'
-import { getEncounterNotes, getVitalsList, getChildrenByIds, getBookingRequests, getAppointments, apiFetch, providerCreateChild, archiveChildInsurance, getDoseSpotSSO, logAudit, getLabOrders, createLabOrder, emailLabOrder, getRadiologyOrders, createRadiologyOrder, emailRadiologyOrder, downloadRadiologyOrderPdf, getPatientCommunications, addPatientCommunication, deletePatientCommunication, type PatientCommunication, getDoseSpotNotifications, getPcps, addPcp, checkEligibility, archivePatient, unarchivePatient, deleteChild, updateAppointment, invokeNotifications, computeClears, getPatientBillingLog, downloadEncounterNoteHtml, deleteEncounterNote, searchPharmacies, getChronicProblems, addChronicProblem, resolveChronicProblem, providerUploadInsuranceCard, updateStickyNotes, type ChronicProblem, getResults, acknowledgeResult, type ResultRow } from '../lib/api'
+import { getEncounterNotes, getVitalsList, getChildrenByIds, getBookingRequests, getAppointments, apiFetch, providerCreateChild, archiveChildInsurance, getDoseSpotSSO, logAudit, getLabOrders, createLabOrder, emailLabOrder, getRadiologyOrders, createRadiologyOrder, emailRadiologyOrder, downloadRadiologyOrderPdf, getPatientCommunications, addPatientCommunication, deletePatientCommunication, type PatientCommunication, getDoseSpotNotifications, getPcps, addPcp, checkEligibility, archivePatient, unarchivePatient, deleteChild, updateAppointment, invokeNotifications, computeClears, getPatientBillingLog, downloadEncounterNoteHtml, deleteEncounterNote, searchPharmacies, getChronicProblems, addChronicProblem, resolveChronicProblem, providerUploadInsuranceCard, providerUploadInsuranceCardPreChild, updateStickyNotes, type ChronicProblem, getResults, acknowledgeResult, type ResultRow } from '../lib/api'
+import {
+  ChildIntakeForm,
+  emptyChild,
+  emptyChildInheritingFrom,
+  childIsComplete,
+  buildChildCreatePayload,
+  type ChildEntry,
+} from '../components/ChildIntakeForm'
 import { PatientReportsSection } from '../components/PatientReportsSection'
 import { PharmacyAutocomplete } from '../components/PharmacyAutocomplete'
 import { PatientBillingLog, type BillingLogEntry } from '../components/PatientBillingLog'
@@ -529,16 +537,15 @@ export function PatientChart() {
     }
   }
 
-  // Add sibling
+  // Add sibling — uses shared <ChildIntakeForm /> so sibling intake
+  // matches the parent portal + new-patient form exactly (Sara 2026-12-07).
+  // Seeded from the primary child so family-wide fields (last name,
+  // pharmacy, PCP, insurance, subscriber, cards) pre-fill automatically.
   const [siblingOpen, setSiblingOpen] = useState(false)
   const [siblingSubmitting, setSiblingSubmitting] = useState(false)
   const [siblingError, setSiblingError] = useState<string | null>(null)
   const [siblingDone, setSiblingDone] = useState(false)
-  const [sibling, setSibling] = useState({
-    first_name: '', last_name: '', date_of_birth: '', gender: '',
-    // Per-child clinical fields — cannot be inherited from the sibling.
-    allergies: '', current_medications: '', medical_history: '', vaccination_status: '',
-  })
+  const [sibling, setSibling] = useState<ChildEntry>(emptyChild())
 
   useEffect(() => {
     if (!childId) return
@@ -866,47 +873,26 @@ export function PatientChart() {
   }
 
   async function submitSibling() {
-    const check = (val: string, msg: string) => (!val.trim() ? msg : '')
-    const err = check(sibling.first_name, 'First name is required')
-      || check(sibling.last_name, 'Last name is required')
-      || (!sibling.date_of_birth ? 'Date of birth is required' : '')
-      || (!sibling.gender ? 'Sex is required' : '')
-      || check(sibling.allergies, 'Allergies is required (enter "NKDA" if none)')
-      || check(sibling.current_medications, 'Current medications is required (enter "None" if none)')
-      || check(sibling.medical_history, 'Medical history is required (enter "None" if none)')
-      || (!sibling.vaccination_status ? 'Vaccination status is required' : '')
-    if (err) { setSiblingError(err); return }
+    const missing = childIsComplete(sibling)
+    if (missing) { setSiblingError(`${missing} is required. Every field must be filled in before this sibling can be added.`); return }
     setSiblingSubmitting(true)
     setSiblingError(null)
     try {
+      const payload = buildChildCreatePayload(sibling, {
+        phone:   String(child?.family_phone || child?.parent_phone || ''),
+        email:   (child?.family_email || child?.parent_email || null) as string | null,
+        address: String(child?.family_address_line1 || child?.parent_address || ''),
+        city:    String(child?.family_city || child?.parent_city || ''),
+        state:   String(child?.family_state || child?.parent_state || ''),
+        zip:     String(child?.family_zip || child?.parent_zip || ''),
+      })
       await providerCreateChild({
-        first_name: sibling.first_name.trim(),
-        last_name: sibling.last_name.trim(),
-        date_of_birth: sibling.date_of_birth,
-        gender: sibling.gender,
-        allergies: sibling.allergies.trim(),
-        current_medications: sibling.current_medications.trim(),
-        medical_history: sibling.medical_history.trim(),
-        vaccination_status: sibling.vaccination_status,
+        ...payload,
         family_id: child?.family_id || null,
         parent_name: child?.parent_name || null,
-        parent_phone: child?.family_phone || child?.parent_phone || null,
-        parent_email: child?.family_email || child?.parent_email || null,
-        parent_address: child?.family_address_line1 || child?.parent_address || null,
-        parent_city: child?.family_city || child?.parent_city || null,
-        parent_state: child?.family_state || child?.parent_state || null,
-        parent_zip: child?.family_zip || child?.parent_zip || null,
-        pcp: child?.pcp || null,
-        preferred_pharmacy: child?.preferred_pharmacy || null,
-        insurance_provider: child?.insurance_provider || null,
-        insurance_member_id: child?.insurance_member_id || null,
-        insurance_group_number: child?.insurance_group_number || null,
-        insurance_subscriber_name: child?.insurance_subscriber_name || null,
-        insurance_subscriber_dob: child?.insurance_subscriber_dob ? String(child.insurance_subscriber_dob).split('T')[0] : null,
-        insurance_subscriber_gender: child?.insurance_subscriber_gender || null,
       })
       setSiblingDone(true)
-      setSibling({ first_name: '', last_name: '', date_of_birth: '', gender: '', allergies: '', current_medications: '', medical_history: '', vaccination_status: '' })
+      setSibling(emptyChild())
       setTimeout(() => { setSiblingOpen(false); setSiblingDone(false) }, 1500)
     } catch (e: any) {
       setSiblingError(e.message ?? 'Failed to add sibling')
@@ -977,7 +963,7 @@ export function PatientChart() {
               </button>
               {settings.uses_pediatric_patients !== false && (
                 <button
-                  onClick={() => { setSiblingOpen(true); setSiblingError(null); setSiblingDone(false); setSibling({ first_name: '', last_name: '', date_of_birth: '', gender: '', allergies: '', current_medications: '', medical_history: '', vaccination_status: '' }) }}
+                  onClick={() => { setSiblingOpen(true); setSiblingError(null); setSiblingDone(false); setSibling(emptyChildInheritingFrom(child)) }}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-[#7F77DD] text-white text-[12px] font-medium rounded-lg hover:bg-[#6C64C8] transition-colors">
                   <UserPlus size={13} /> Add sibling
                 </button>
@@ -3143,7 +3129,7 @@ export function PatientChart() {
       {siblingOpen && child && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={() => !siblingSubmitting && setSiblingOpen(false)} />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-y-auto max-h-[90vh]">
+          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-y-auto max-h-[90vh]">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E8E8E4]">
               <div className="flex items-center gap-2">
                 <UserPlus size={16} className="text-[#7F77DD]" />
@@ -3153,95 +3139,24 @@ export function PatientChart() {
             </div>
 
             <div className="p-6 space-y-5">
-              {/* New child fields */}
-              <div>
-                <div className="text-[10px] font-semibold text-[#7F77DD] uppercase tracking-wider mb-3">New child — required</div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">First name <span className="text-[#991B1B]">*</span></label>
-                    <input autoFocus className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] focus:border-[#7F77DD] outline-none"
-                      value={sibling.first_name} onChange={e => setSibling(s => ({ ...s, first_name: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Last name <span className="text-[#991B1B]">*</span></label>
-                    <input className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] focus:border-[#7F77DD] outline-none"
-                      value={sibling.last_name} onChange={e => setSibling(s => ({ ...s, last_name: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Date of birth <span className="text-[#991B1B]">*</span></label>
-                    <input type="date" className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] focus:border-[#7F77DD] outline-none"
-                      value={sibling.date_of_birth} onChange={e => setSibling(s => ({ ...s, date_of_birth: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Sex <span className="text-[#991B1B]">*</span></label>
-                    <select className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] bg-white focus:border-[#7F77DD] outline-none"
-                      value={sibling.gender} onChange={e => setSibling(s => ({ ...s, gender: e.target.value }))}>
-                      <option value="">Select…</option>
-                      <option value="M">Male</option>
-                      <option value="F">Female</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Per-child clinical fields — can't inherit from a sibling */}
-                <div className="mt-3 space-y-3">
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Drug &amp; food allergies <span className="text-[#991B1B]">*</span></label>
-                    <textarea rows={2} placeholder='Type "NKDA" if none'
-                      className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] resize-none focus:border-[#7F77DD] outline-none"
-                      value={sibling.allergies} onChange={e => setSibling(s => ({ ...s, allergies: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Current medications <span className="text-[#991B1B]">*</span></label>
-                    <textarea rows={2} placeholder='Type "None" if none'
-                      className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] resize-none focus:border-[#7F77DD] outline-none"
-                      value={sibling.current_medications} onChange={e => setSibling(s => ({ ...s, current_medications: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Medical history <span className="text-[#991B1B]">*</span></label>
-                    <textarea rows={2} placeholder='Type "None" if no significant history'
-                      className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] resize-none focus:border-[#7F77DD] outline-none"
-                      value={sibling.medical_history} onChange={e => setSibling(s => ({ ...s, medical_history: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-[#1A1A2E] block mb-1">Vaccination status <span className="text-[#991B1B]">*</span></label>
-                    <select className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] bg-white focus:border-[#7F77DD] outline-none"
-                      value={sibling.vaccination_status} onChange={e => setSibling(s => ({ ...s, vaccination_status: e.target.value }))}>
-                      <option value="">Select…</option>
-                      <option value="fully_vaccinated">Fully vaccinated on schedule</option>
-                      <option value="delayed">Delayed / alternative schedule</option>
-                      <option value="unvaccinated">Not vaccinated</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Pre-filled shared info (read-only preview) */}
-              <div className="bg-[#FAFAF8] border border-[#E8E8E4] rounded-xl p-4 space-y-3">
-                <div className="text-[10px] font-semibold text-[#7F77DD] uppercase tracking-wider">Pre-filled from {name.split(' ')[0]}'s chart</div>
-                <div className="grid grid-cols-2 gap-3 text-[12px]">
-                  {[
-                    { label: 'Phone', value: child.family_phone || child.parent_phone },
-                    { label: 'Email', value: child.family_email || child.parent_email },
-                    { label: 'Address', value: [child.family_address_line1 || child.parent_address, child.family_city || child.parent_city, child.family_state || child.parent_state, child.family_zip || child.parent_zip].filter(Boolean).join(', ') },
-                    { label: 'PCP', value: child.pcp },
-                    { label: 'Pharmacy', value: child.preferred_pharmacy },
-                    { label: 'Insurance', value: child.insurance_provider },
-                    { label: 'Member ID', value: child.insurance_member_id },
-                    { label: 'Group #', value: child.insurance_group_number },
-                    { label: 'Subscriber', value: child.insurance_subscriber_name },
-                    { label: 'Sub. DOB', value: child.insurance_subscriber_dob ? formatDob(String(child.insurance_subscriber_dob).split('T')[0]) : null },
-                    { label: 'Sub. sex', value: child.insurance_subscriber_gender === 'M' ? 'Male' : child.insurance_subscriber_gender === 'F' ? 'Female' : child.insurance_subscriber_gender },
-                  ].map(({ label, value }) => value ? (
-                    <div key={label}>
-                      <div className="text-[10px] text-[#1A1A2E]">{label}</div>
-                      <div className="text-[#1A1A2E] truncate">{value}</div>
-                    </div>
-                  ) : null)}
-                </div>
-                <p className="text-[10px] text-[#1A1A2E] mt-1">These fields are copied automatically. You can edit them from the new patient's chart after saving.</p>
-              </div>
+              {/* Shared pediatric intake form — identical to parent-portal
+                  Add Child and admin New Patient. Family-wide fields
+                  (last name, pharmacy, PCP, insurance, subscriber, cards)
+                  pre-fill from the current chart via
+                  emptyChildInheritingFrom; child-specific fields stay blank. */}
+              <ChildIntakeForm
+                child={sibling}
+                removable={false}
+                uploadCard={providerUploadInsuranceCardPreChild}
+                searchPharmacies={searchPharmacies}
+                defaultZip={String(child.family_zip || child.parent_zip || '')}
+                defaultState={String(child.family_state || child.parent_state || '')}
+                headerLabel={`New sibling of ${name.split(' ')[0]}`}
+                onField={(k, v) => setSibling(s => ({ ...s, [k]: v }))}
+                onRemove={() => {}}
+                onConfirmMatch={() => setSibling(s => ({ ...s, matchConfirmed: true, matchDismissed: false }))}
+                onDismissMatch={() => setSibling(s => ({ ...s, matchDismissed: true, matchConfirmed: false }))}
+              />
 
               {siblingError && <div className="text-[12px] text-[#991B1B] bg-[#FDEDED] px-3 py-2 rounded-lg">{siblingError}</div>}
               {siblingDone && (
@@ -3258,7 +3173,7 @@ export function PatientChart() {
               </button>
               <button
                 onClick={submitSibling}
-                disabled={siblingSubmitting || !sibling.first_name.trim() || !sibling.last_name.trim() || !sibling.date_of_birth || !sibling.gender}
+                disabled={siblingSubmitting}
                 className="flex-1 px-4 py-2.5 bg-[#7F77DD] text-white rounded-lg text-[13px] font-medium hover:bg-[#6C64C8] transition-colors disabled:opacity-50">
                 {siblingSubmitting ? 'Adding…' : 'Add sibling'}
               </button>

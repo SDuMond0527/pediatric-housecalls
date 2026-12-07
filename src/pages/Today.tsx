@@ -10,7 +10,15 @@ import {
   getBookingRequests, getChildrenByIds, invokeCharmDetails, searchChildren,
   chargeCard, apiFetch, getOnCallSchedule, getCmaSchedule, searchPharmacies,
   getEncounterNotes, draftAviFromNote,
+  providerCreateChild, providerUploadInsuranceCardPreChild, lookupChild,
 } from '../lib/api'
+import {
+  ChildIntakeForm,
+  emptyChild,
+  childIsComplete,
+  buildChildCreatePayload,
+  type ChildEntry,
+} from '../components/ChildIntakeForm'
 import { Sparkles, RefreshCw } from 'lucide-react'
 import { PharmacyAutocomplete } from '../components/PharmacyAutocomplete'
 import { EncounterNoteModal } from '../components/EncounterNoteModal'
@@ -99,6 +107,11 @@ export function Today() {
   // zones don't apply when visits aren't in-home. Sara 2026-11-16.
   const showInsuranceSection = settings.accepts_insurance !== false
   const showZone = settings.visits_are_in_home !== false
+  // Pediatric practices use the shared <ChildIntakeForm /> for new-patient
+  // intake so admin add-appointment collects the same fields as the parent
+  // portal. Non-pediatric practices continue on the legacy ad-hoc form —
+  // their add-appointment flow is scheduling-only. Sara 2026-12-07.
+  const isPediatric = settings.uses_pediatric_patients !== false
   const [appts, setAppts] = useState<Appointment[]>([])
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -114,6 +127,28 @@ export function Today() {
 
   // Add appointment
   const [adding, setAdding] = useState(false)
+  // Shared pediatric intake state — identical to parent-portal Add Child.
+  // Only consulted when isPediatric AND no selectedPatient (new patient).
+  const [newChild, setNewChild] = useState<ChildEntry>(emptyChild())
+  const newChildLookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function updateNewChildField(field: keyof ChildEntry, value: string | boolean | number | null) {
+    setNewChild(prev => {
+      const next = { ...prev, [field]: value } as ChildEntry
+      if (field === 'first_name' || field === 'last_name' || field === 'date_of_birth') {
+        next.match = null; next.matchDismissed = false; next.matchConfirmed = false
+        if (next.first_name.trim() && next.last_name.trim() && next.date_of_birth) {
+          if (newChildLookupTimer.current) clearTimeout(newChildLookupTimer.current)
+          newChildLookupTimer.current = setTimeout(async () => {
+            try {
+              const m = await lookupChild(next.first_name.trim(), next.last_name.trim(), next.date_of_birth)
+              setNewChild(p => ({ ...p, match: m ?? null, matchDismissed: false, matchConfirmed: false }))
+            } catch { /* non-fatal */ }
+          }, 600)
+        }
+      }
+      return next
+    })
+  }
   const [addForm, setAddForm] = useState({
     visitType: 'In-home sick visit',
     zip: '', zone: '', address: '', city: '', state: '',
@@ -606,11 +641,27 @@ export function Today() {
 
     // If we're creating a NEW patient (no selected match), require the
     // full REQUIRED_CHILD_FIELDS set — no more skeleton charts from
-    // provider add-appointment. Existing-patient updates skip this so
-    // admins can still fast-book a returning patient without re-entering
-    // everything. See memory:
+    // provider add-appointment. Pediatric practices validate via the
+    // shared ChildIntakeForm so admin + parent portal enforce the same
+    // rules (Sara 2026-12-07). Non-pediatric practices fall through to
+    // the legacy inline validation below.
     // feedback_all_patient_info_required_and_displayed.md.
-    if (!selectedPatient?.id && addForm.patientName) {
+    if (!selectedPatient?.id && isPediatric) {
+      const hasAny = newChild.first_name.trim() || newChild.last_name.trim() || newChild.date_of_birth
+      if (hasAny) {
+        const missing = childIsComplete(newChild)
+        if (missing) { alert(`${missing} is required for a new patient.`); return }
+        const contactMissing =
+          !addForm.phone?.trim() ? 'Phone'
+          : !addForm.email?.trim() ? 'Email'
+          : !addForm.address?.trim() ? 'Visit address'
+          : !addForm.city?.trim() ? 'City'
+          : !addForm.state ? 'State'
+          : !addForm.zip?.trim() ? 'Zip'
+          : null
+        if (contactMissing) { alert(`${contactMissing} is required for a new patient.`); return }
+      }
+    } else if (!selectedPatient?.id && addForm.patientName) {
       const missing =
         !addForm.dob ? 'Date of birth'
         : !addForm.gender ? 'Sex'
@@ -670,7 +721,21 @@ export function Today() {
             parent_zip:     addForm.zip     || null,
           }),
         })
+      } else if (isPediatric && (newChild.first_name.trim() || newChild.last_name.trim())) {
+        // Pediatric new-patient path — use the shared payload builder so
+        // admin + parent portal create identical chart shapes.
+        const payload = buildChildCreatePayload(newChild, {
+          phone:   addForm.phone.trim(),
+          email:   addForm.email.trim() || null,
+          address: addForm.address.trim(),
+          city:    addForm.city.trim(),
+          state:   addForm.state.trim(),
+          zip:     addForm.zip.trim(),
+        })
+        const created = await providerCreateChild(payload)
+        if (created?.id) resolvedChildId = created.id
       } else if (addForm.patientName) {
+        // Legacy non-pediatric path.
         const [firstName, ...rest] = addForm.patientName.trim().split(' ')
         const lastName = rest.join(' ')
         const created = await apiFetch<any>('/api/children', {
@@ -733,6 +798,7 @@ export function Today() {
 
     setAddSubmitting(false)
     setAdding(false)
+    setNewChild(emptyChild())
     fetchAppts()
 
     invokeNotifications({
@@ -1862,7 +1928,8 @@ export function Today() {
 
               <div className="text-[10px] font-semibold text-[#7F77DD] uppercase tracking-wider pt-1">Patient information</div>
 
-              {/* Patient search */}
+              {/* Patient search — always available so admins can skip the
+                  intake form for a returning patient. */}
               <div className="relative">
                 <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Search existing patient</label>
                 {selectedPatient ? (
@@ -1911,6 +1978,43 @@ export function Today() {
                 )}
               </div>
 
+              {/* Pediatric new-patient path — shared <ChildIntakeForm />
+                  so admin + parent portal collect identical fields.
+                  Parent phone/email + visit address still live below /
+                  in the appointment section because they double as visit
+                  destination data. Sara 2026-12-07. */}
+              {isPediatric && !selectedPatient?.id ? (
+                <>
+                  <ChildIntakeForm
+                    child={newChild}
+                    removable={false}
+                    uploadCard={providerUploadInsuranceCardPreChild}
+                    searchPharmacies={searchPharmacies}
+                    defaultZip={addForm.zip}
+                    defaultState={addForm.state}
+                    headerLabel="New patient"
+                    onField={updateNewChildField}
+                    onRemove={() => {}}
+                    onConfirmMatch={() => setNewChild(p => ({ ...p, matchConfirmed: true, matchDismissed: false }))}
+                    onDismissMatch={() => setNewChild(p => ({ ...p, matchDismissed: true, matchConfirmed: false }))}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Phone *</label>
+                      <input type="tel" placeholder="(704) 555-1234" value={addForm.phone}
+                        onChange={e => setAddForm(f => ({ ...f, phone: e.target.value }))}
+                        className="w-full px-3 py-2.5 border border-[#E8E8E4] rounded-lg text-[14px] font-sans outline-none focus:border-[#7F77DD]" />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Email *</label>
+                      <input type="email" placeholder="parent@email.com" value={addForm.email}
+                        onChange={e => setAddForm(f => ({ ...f, email: e.target.value }))}
+                        className="w-full px-3 py-2.5 border border-[#E8E8E4] rounded-lg text-[14px] font-sans outline-none focus:border-[#7F77DD]" />
+                    </div>
+                  </div>
+                </>
+              ) : (
+              <>
               <div>
                 <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Patient name</label>
                 <input type="text" placeholder="First and last name" value={addForm.patientName}
@@ -2061,6 +2165,8 @@ export function Today() {
                   </select>
                 </div>
               </div>
+              </>
+              )}
               </>
               )}
 

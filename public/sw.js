@@ -1,4 +1,4 @@
-// Service worker — deliberate passthrough. Version: 2026-12-07-lab-doc-upload
+// Service worker — deliberate passthrough. Version: 2026-12-07-unify-admin-intake
 //
 // Prior versions of this file cached fetched responses in a fixed cache named
 // 'phc-v1' and served them as fallback on network failure. Because the cache

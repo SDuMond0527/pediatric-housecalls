@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, ChevronDown, CheckCircle2, Navigation, ShieldCheck, ShieldX, ShieldQuestion, FileText, Pencil, X, Search, XCircle, Phone } from 'lucide-react'
 import { format, addDays, subDays, parseISO, startOfWeek } from 'date-fns'
-import { apiFetch, getProviders, getAppointments, getScheduleBlocks, getChildrenByIds, createAppointmentWithOverlapRetry, updateAppointment, updateBookingRequest, invokeNotifications, checkEligibility, getEncounterNote, getVitals, patchEncounterNote, updateEncounterNote, getFeeSchedule, getOnCallSchedule, setOnCallProvider, getCmaSchedule, searchChildren, createWaitlistEntry } from '../../lib/api'
+import { apiFetch, getProviders, getAppointments, getScheduleBlocks, getChildrenByIds, createAppointmentWithOverlapRetry, updateAppointment, updateBookingRequest, invokeNotifications, checkEligibility, getEncounterNote, getVitals, patchEncounterNote, updateEncounterNote, getFeeSchedule, getOnCallSchedule, setOnCallProvider, getCmaSchedule, searchChildren, createWaitlistEntry, providerCreateChild, providerUploadInsuranceCardPreChild, searchPharmacies, lookupChild } from '../../lib/api'
+import { ChildIntakeForm, emptyChild, childIsComplete, buildChildCreatePayload, type ChildEntry } from '../../components/ChildIntakeForm'
 import { WeekBlockView } from '../../components/WeekBlockView'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
@@ -155,6 +156,10 @@ export function AdminSchedule() {
   const { zipToZone } = usePracticeZones()
   const { visitTypes, byType } = usePracticeVisitTypes()
   const { settings } = useSettings()
+  // Pediatric practices use the shared <ChildIntakeForm /> so admin
+  // add-appointment collects the same fields as the parent portal.
+  // Non-pediatric practices keep the legacy ad-hoc form. Sara 2026-12-07.
+  const isPediatric = settings.uses_pediatric_patients !== false
   const [providers, setProviders] = useState<Provider[]>([])
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [filterProvider, setFilterProvider] = useState('')
@@ -235,6 +240,28 @@ export function AdminSchedule() {
   const [patientSearching, setPatientSearching] = useState(false)
   const [selectedPatient, setSelectedPatient] = useState<any | null>(null)
   const patientSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Pediatric new-patient intake — identical state shape as the parent portal.
+  const [newChild, setNewChild] = useState<ChildEntry>(emptyChild())
+  const newChildLookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function updateNewChildField(field: keyof ChildEntry, value: string | boolean | number | null) {
+    setNewChild(prev => {
+      const next = { ...prev, [field]: value } as ChildEntry
+      if (field === 'first_name' || field === 'last_name' || field === 'date_of_birth') {
+        next.match = null; next.matchDismissed = false; next.matchConfirmed = false
+        if (next.first_name.trim() && next.last_name.trim() && next.date_of_birth) {
+          if (newChildLookupTimer.current) clearTimeout(newChildLookupTimer.current)
+          newChildLookupTimer.current = setTimeout(async () => {
+            try {
+              const m = await lookupChild(next.first_name.trim(), next.last_name.trim(), next.date_of_birth)
+              setNewChild(p => ({ ...p, match: m ?? null, matchDismissed: false, matchConfirmed: false }))
+            } catch { /* non-fatal */ }
+          }, 600)
+        }
+      }
+      return next
+    })
+  }
 
   function onPatientSearchChange(q: string) {
     setPatientSearch(q)
@@ -542,7 +569,24 @@ export function AdminSchedule() {
   async function addAppointment() {
     // Require full REQUIRED_CHILD_FIELDS for a NEW patient. Existing
     // patients skip this — admin can fast-book without re-entering intake.
-    if (!selectedPatient?.id && form.patientName) {
+    // Pediatric practices validate via the shared ChildIntakeForm so admin
+    // + parent portal enforce the same rules (Sara 2026-12-07).
+    if (!selectedPatient?.id && isPediatric) {
+      const hasAny = newChild.first_name.trim() || newChild.last_name.trim() || newChild.date_of_birth
+      if (hasAny) {
+        const missing = childIsComplete(newChild)
+        if (missing) { alert(`${missing} is required for a new patient.`); return }
+        const contactMissing =
+          !form.phone?.trim() ? 'Phone'
+          : !form.email?.trim() ? 'Email'
+          : !form.address?.trim() ? 'Visit address'
+          : !form.city?.trim() ? 'City'
+          : !form.state ? 'State'
+          : !form.zip?.trim() ? 'Zip'
+          : null
+        if (contactMissing) { alert(`${contactMissing} is required for a new patient.`); return }
+      }
+    } else if (!selectedPatient?.id && form.patientName) {
       const missing =
         !form.dob ? 'Date of birth'
         : !form.gender ? 'Sex'
@@ -592,7 +636,21 @@ export function AdminSchedule() {
             parent_zip:     form.zip     || null,
           }),
         })
+      } else if (isPediatric && (newChild.first_name.trim() || newChild.last_name.trim())) {
+        // Pediatric new-patient path — shared payload builder so admin
+        // and parent portal create identical chart shapes.
+        const payload = buildChildCreatePayload(newChild, {
+          phone:   form.phone.trim(),
+          email:   form.email.trim() || null,
+          address: form.address.trim(),
+          city:    form.city.trim(),
+          state:   form.state.trim(),
+          zip:     form.zip.trim(),
+        })
+        const created = await providerCreateChild(payload)
+        if (created?.id) resolvedChildId = created.id
       } else if (form.patientName) {
+        // Legacy non-pediatric path.
         const [firstName, ...rest] = form.patientName.trim().split(' ')
         const created = await apiFetch<any>('/api/children', {
           method: 'POST',
@@ -659,6 +717,7 @@ export function AdminSchedule() {
     }
 
     setModalOpen(false)
+    setNewChild(emptyChild())
     fetchAppointments()
     setForm(f => ({
       ...f,
@@ -1762,6 +1821,41 @@ export function AdminSchedule() {
             )}
           </div>
 
+          {/* Pediatric new-patient path — shared <ChildIntakeForm />.
+              Admin + parent portal collect identical fields here.
+              Sara 2026-12-07. */}
+          {isPediatric && !selectedPatient?.id ? (
+            <>
+              <ChildIntakeForm
+                child={newChild}
+                removable={false}
+                uploadCard={providerUploadInsuranceCardPreChild}
+                searchPharmacies={searchPharmacies}
+                defaultZip={form.zip}
+                defaultState={form.state}
+                headerLabel="New patient"
+                onField={updateNewChildField}
+                onRemove={() => {}}
+                onConfirmMatch={() => setNewChild(p => ({ ...p, matchConfirmed: true, matchDismissed: false }))}
+                onDismissMatch={() => setNewChild(p => ({ ...p, matchDismissed: true, matchConfirmed: false }))}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Phone *</label>
+                  <input type="tel" placeholder="(704) 555-1234" value={form.phone}
+                    onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
+                    className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] font-sans" />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Email *</label>
+                  <input type="email" placeholder="parent@email.com" value={form.email}
+                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+                    className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] font-sans" />
+                </div>
+              </div>
+            </>
+          ) : (
+          <>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
               <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Patient name</label>
@@ -1877,6 +1971,8 @@ export function AdminSchedule() {
                 </>
               )}
             </>
+          )}
+          </>
           )}
 
           <div className="text-[10px] font-semibold text-[#7F77DD] uppercase tracking-wider pt-1">Appointment details</div>

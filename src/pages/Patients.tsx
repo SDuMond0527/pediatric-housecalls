@@ -2,12 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Search, ChevronRight, Plus, Upload, X } from 'lucide-react'
 import { format, parseISO, differenceInYears } from 'date-fns'
-import { searchChildren, providerCreateChild, providerUpdateChild, providerUploadInsuranceCard, searchPharmacies } from '../lib/api'
+import {
+  searchChildren,
+  providerCreateChild,
+  providerUpdateChild,
+  providerUploadInsuranceCard,
+  providerUploadInsuranceCardPreChild,
+  searchPharmacies,
+  lookupChild,
+} from '../lib/api'
 import { useSettings } from '../contexts/PracticeSettingsContext'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { ChartNumberPill } from '../components/ChartNumberPill'
 import { PharmacyAutocomplete } from '../components/PharmacyAutocomplete'
+import {
+  ChildIntakeForm,
+  emptyChild,
+  childIsComplete,
+  buildChildCreatePayload,
+  type ChildEntry,
+} from '../components/ChildIntakeForm'
 
 const EMPTY_FORM = {
   first_name: '', last_name: '', date_of_birth: '', gender: '', nickname: '',
@@ -141,11 +156,45 @@ export function Patients() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [newPatientOpen, setNewPatientOpen] = useState(false)
+  // Pediatric practices use the shared <ChildIntakeForm /> so admin-created
+  // charts collect exactly the same fields as family-created ones (Sara
+  // 2026-12-07). Non-pediatric practices keep the legacy EMPTY_FORM path
+  // below until an adult equivalent of ChildIntakeForm exists.
+  const [child, setChild] = useState<ChildEntry>(emptyChild())
+  const [parentContact, setParentContact] = useState({
+    parent_name: '', parent_phone: '', parent_email: '',
+    parent_address: '', parent_city: '', parent_state: '', parent_zip: '',
+  })
   const [form, setForm] = useState(EMPTY_FORM)
   const [cardFront, setCardFront] = useState<File | null>(null)
   const [cardBack, setCardBack] = useState<File | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+
+  // Match-detection lookup for the pediatric ChildIntakeForm path — mirrors
+  // the debounced lookup in FamilyProfile so staff see the existing-chart
+  // prompt when first+last+DOB collide with a chart already in the practice.
+  const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function updateChildField(field: keyof ChildEntry, value: string | boolean | number | null) {
+    setChild(prev => {
+      const next = { ...prev, [field]: value } as ChildEntry
+      if (field === 'first_name' || field === 'last_name' || field === 'date_of_birth') {
+        next.match = null
+        next.matchDismissed = false
+        next.matchConfirmed = false
+        if (next.first_name.trim() && next.last_name.trim() && next.date_of_birth) {
+          if (lookupTimer.current) clearTimeout(lookupTimer.current)
+          lookupTimer.current = setTimeout(async () => {
+            try {
+              const m = await lookupChild(next.first_name.trim(), next.last_name.trim(), next.date_of_birth)
+              setChild(p => ({ ...p, match: m ?? null, matchDismissed: false, matchConfirmed: false }))
+            } catch { /* non-fatal */ }
+          }, 600)
+        }
+      }
+      return next
+    })
+  }
 
   function field(key: keyof typeof EMPTY_FORM) {
     return {
@@ -156,6 +205,55 @@ export function Patients() {
   }
 
   async function createPatient() {
+    // Pediatric path — uses the shared ChildIntakeForm + its validators so
+    // admin-created and parent-portal-created charts collect identical
+    // fields. Non-pediatric practices fall through to the legacy
+    // EMPTY_FORM-driven validation below.
+    if (isPediatric) {
+      const missing = childIsComplete(child)
+      if (missing) { setSaveError(`${missing} is required. Every field must be filled in before this patient can be saved.`); return }
+      const parentChecks: [string, string][] = [
+        [parentContact.parent_phone.trim(), 'Phone number is required'],
+        [parentContact.parent_email.trim(), 'Email is required'],
+        [parentContact.parent_address.trim(), 'Street address is required'],
+        [parentContact.parent_city.trim(), 'City is required'],
+        [parentContact.parent_state.trim(), 'State is required'],
+        [parentContact.parent_zip.trim(), 'Zip code is required'],
+      ]
+      for (const [val, msg] of parentChecks) {
+        if (!val) { setSaveError(msg); return }
+      }
+      setSaving(true)
+      setSaveError('')
+      try {
+        const payload = buildChildCreatePayload(child, {
+          phone:   parentContact.parent_phone.trim(),
+          email:   parentContact.parent_email.trim() || null,
+          address: parentContact.parent_address.trim(),
+          city:    parentContact.parent_city.trim(),
+          state:   parentContact.parent_state.trim(),
+          zip:     parentContact.parent_zip.trim(),
+        })
+        // buildChildCreatePayload omits parent_name — admin surfaces still
+        // collect it explicitly because staff-entered charts don't have a
+        // family_profiles row to derive it from.
+        const row = await providerCreateChild({
+          ...payload,
+          parent_name: parentContact.parent_name.trim() || null,
+        })
+        setNewPatientOpen(false)
+        setChild(emptyChild())
+        setParentContact({ parent_name: '', parent_phone: '', parent_email: '', parent_address: '', parent_city: '', parent_state: '', parent_zip: '' })
+        navigate(isAdmin ? `/admin/chart/${row.id}` : `/chart/${row.id}`)
+      } catch (e: any) {
+        setSaveError(e?.message || 'Failed to create patient.')
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
+
+    // Legacy non-pediatric path below.
     // Every REQUIRED_CHILD_FIELDS field must be present. See:
     // src/lib/childCompleteness.ts +
     // feedback_all_patient_info_required_and_displayed.md.
@@ -401,6 +499,103 @@ export function Patients() {
       </div>
 
       <Modal open={newPatientOpen} onClose={() => setNewPatientOpen(false)} title="New patient" size="lg">
+        {isPediatric ? (
+          // Pediatric: identical intake surface as the parent portal
+          // (<ChildIntakeForm />). Parity enforced so admin-created and
+          // family-created charts collect the same fields in the same
+          // widgets. Sara 2026-12-07.
+          <div className="space-y-6">
+            {/* Parent / guardian contact — staff-entered because no
+                family_profiles row exists yet at creation time. */}
+            <div>
+              <div className="text-[11px] font-semibold text-[#1A1A2E] uppercase tracking-wider mb-3">Parent / guardian contact</div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label={contactNameLabel}
+                  placeholder="John Smith"
+                  value={parentContact.parent_name}
+                  onChange={e => setParentContact(p => ({ ...p, parent_name: e.target.value }))}
+                />
+                <Input
+                  label="Phone"
+                  required
+                  type="tel"
+                  placeholder="(704) 555-0100"
+                  value={parentContact.parent_phone}
+                  onChange={e => setParentContact(p => ({ ...p, parent_phone: e.target.value }))}
+                />
+                <div className="col-span-2">
+                  <Input
+                    label="Email"
+                    required
+                    type="email"
+                    placeholder={emailPlaceholder}
+                    value={parentContact.parent_email}
+                    onChange={e => setParentContact(p => ({ ...p, parent_email: e.target.value }))}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <Input
+                    label="Street address"
+                    required
+                    placeholder="123 Main St"
+                    value={parentContact.parent_address}
+                    onChange={e => setParentContact(p => ({ ...p, parent_address: e.target.value }))}
+                  />
+                </div>
+                <Input
+                  label="City"
+                  required
+                  placeholder="Charlotte"
+                  value={parentContact.parent_city}
+                  onChange={e => setParentContact(p => ({ ...p, parent_city: e.target.value }))}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="State"
+                    required
+                    placeholder="NC"
+                    maxLength={2}
+                    value={parentContact.parent_state}
+                    onChange={e => setParentContact(p => ({ ...p, parent_state: e.target.value }))}
+                  />
+                  <Input
+                    label="Zip"
+                    required
+                    placeholder="28201"
+                    maxLength={10}
+                    value={parentContact.parent_zip}
+                    onChange={e => setParentContact(p => ({ ...p, parent_zip: e.target.value }))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Patient — shared pediatric intake form. */}
+            <ChildIntakeForm
+              child={child}
+              removable={false}
+              uploadCard={providerUploadInsuranceCardPreChild}
+              searchPharmacies={searchPharmacies}
+              defaultZip={parentContact.parent_zip}
+              defaultState={parentContact.parent_state}
+              headerLabel="Patient"
+              onField={updateChildField}
+              onRemove={() => {}}
+              onConfirmMatch={() => setChild(p => ({ ...p, matchConfirmed: true, matchDismissed: false }))}
+              onDismissMatch={() => setChild(p => ({ ...p, matchDismissed: true, matchConfirmed: false }))}
+            />
+
+            {saveError && (
+              <div className="px-3 py-2 bg-[#FCEBEB] text-[#791F1F] text-[13px] rounded-lg">{saveError}</div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={() => setNewPatientOpen(false)}>Cancel</Button>
+              <Button variant="primary" size="sm" loading={saving} onClick={createPatient}>Create patient</Button>
+            </div>
+          </div>
+        ) : (
         <div className="space-y-6">
 
           {/* Patient */}
@@ -564,6 +759,7 @@ export function Patients() {
             <Button variant="primary" size="sm" loading={saving} onClick={createPatient}>Create patient</Button>
           </div>
         </div>
+        )}
       </Modal>
     </div>
   )
