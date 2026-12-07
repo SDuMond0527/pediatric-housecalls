@@ -611,6 +611,16 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
   // button — the only way through is Cancel + fix the codes.
   const [showSignBlockModal, setShowSignBlockModal] = useState(false)
   const [signBlockRows, setSignBlockRows] = useState<Array<{ code: string; desc: string }>>([])
+  // Soft CV-fee reminder modal. Fires on the first Sign click when no
+  // CV* code is on the note; provider can X-out to add one or press
+  // "Sign anyway" to proceed. Sara 2026-12-07.
+  const [showCvReminder, setShowCvReminder] = useState(false)
+  // Soft POC-test reminder modal. Fires on the first Sign click when a
+  // POC-test checkbox is checked but no matching CPT code is on the
+  // note. Non-blocking — same X-out / Sign anyway UX as the CV one.
+  // Sara 2026-12-07.
+  const [showPocReminder, setShowPocReminder] = useState(false)
+  const [pocMissingList, setPocMissingList] = useState<string[]>([])
   const [rnIvOpen, setRnIvOpen] = useState(false)
   const [rnIvCtx, setRnIvCtx] = useState<RnIvOrderContext | null>(null)
   const [rnIvOpening, setRnIvOpening] = useState(false)
@@ -1504,7 +1514,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
       .map((c: any) => ({ code: String(c?.code ?? ''), desc: String(c?.description ?? '') }))
   }
 
-  async function signNote() {
+  async function signNote(opts: { skipCvReminder?: boolean; skipPocReminder?: boolean } = {}) {
     setSigning(true)
     setSignError(null)
     // Self-pay hard block — if the patient is self-pay AND there are
@@ -1525,6 +1535,43 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
       setSignError('Can\'t sign yet — fix these first:\n• ' + preErrors.join('\n• '))
       setSigning(false)
       return
+    }
+    // Soft CV-fee reminder. Fires the first time a provider clicks Sign
+    // on a note that doesn't carry any CV* code, UNLESS the visit type
+    // is one that legitimately has no CV fee (CPR class, text visit).
+    // Non-blocking — "Sign anyway" proceeds, X-out returns to the note
+    // so they can add the fee and click Sign again. Sara 2026-12-07.
+    if (!opts.skipCvReminder) {
+      const vt = String(appointment?.visit_type ?? '')
+      const cvNotApplicable =
+        /^text visit$/i.test(vt) ||
+        /^in-home cpr class/i.test(vt)
+      const hasCvCode = cptCodes.some(c => /^CV/i.test(String(c?.code ?? '')))
+      if (!cvNotApplicable && !hasCvCode) {
+        setShowCvReminder(true)
+        setSigning(false)
+        return
+      }
+    }
+    // Soft POC-test reminder. Fires if the provider checked a POC-test
+    // box in the labs section but never added the matching CPT code
+    // (insurance-side OR self-pay-side) to the Procedures & Fees list.
+    // Same non-blocking UX as the CV reminder. Sara 2026-12-07.
+    if (!opts.skipPocReminder) {
+      const codeSet = new Set(cptCodes.map(c => String(c?.code ?? '')))
+      const codePresent = (...codes: string[]) => codes.some(c => codeSet.has(c))
+      const missing: string[] = []
+      if (labs.rapid_strep.checked         && !codePresent('87880', 'SelfStre'))                        missing.push('Rapid strep — add 87880 (or SelfStre for self-pay)')
+      if (labs.rapid_flu_covid.checked     && !codePresent('87812', 'SelfFluC'))                        missing.push('Rapid flu/COVID — add 87812 (or SelfFluC for self-pay)')
+      if (labs.rapid_flu_rsv_covid.checked && !codePresent('87637', '87631', 'SelfFluRCC', 'SelfFluR')) missing.push('Rapid flu/RSV/COVID — add 87637 (or the self-pay equivalent)')
+      if (labs.urine_dipstick.checked      && !codePresent('81002', 'SLFUrine'))                        missing.push('Urine dipstick — add 81002 (or SLFUrine for self-pay)')
+      if (labs.fingerstick_glucose.checked && !codePresent('82962', 'SelfGluc'))                        missing.push('Fingerstick glucose — add 82962 (or the self-pay equivalent)')
+      if (missing.length > 0) {
+        setPocMissingList(missing)
+        setShowPocReminder(true)
+        setSigning(false)
+        return
+      }
     }
     try {
       // Save vitals FIRST and let any failure surface. Previously this was
@@ -1684,7 +1731,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
                 <Button variant="secondary" size="sm" onClick={saveDraft} loading={saving} disabled={signing}>
                   Save draft
                 </Button>
-                <Button variant="teal" size="sm" onClick={signNote} loading={signing} disabled={saving}>
+                <Button variant="teal" size="sm" onClick={() => signNote()} loading={signing} disabled={saving}>
                   Sign note
                 </Button>
               </>
@@ -3240,7 +3287,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
               </Button>
               <Button
                 variant="teal"
-                onClick={signNote}
+                onClick={() => signNote()}
                 loading={signing}
                 disabled={saving || !canSign}
                 title={isCmaSigner ? "CMAs can't sign encounter notes — save as draft and the MD/NP will sign the paired tele visit" : (!canSignVaccineNote ? 'Vaccine encounter notes can only be signed by Dr. Sara DuMond' : undefined)}
@@ -3396,6 +3443,81 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
             <div className="px-6 py-4 border-t border-[#E8E8E4] bg-[#FAFAF8] flex justify-end">
               <Button variant="teal" onClick={acknowledgeSelfPayWarning} loading={selfPayAckSaving}>
                 I understand
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Soft CV-fee reminder — fires on the first Sign click when no
+          CV* code is on the note. Non-blocking: provider can close with
+          X or "Let me add it" (both return to the note), or click "Sign
+          anyway" to proceed. Only shown for visit types where a CV fee
+          would normally apply. Sara 2026-12-07. */}
+      {showCvReminder && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border-l-8 border-[#EF9F27] overflow-hidden">
+            <div className="px-6 py-5 border-b border-[#E8E8E4] bg-[#FFF8E6] flex items-start justify-between gap-3">
+              <div>
+                <div className="font-display text-[17px] font-bold text-[#92400E]">Did you forget to add the convenience fee?</div>
+                <div className="text-[13px] text-[#78350F] mt-1">
+                  This note doesn't have a CV code on it yet.
+                </div>
+              </div>
+              <button
+                onClick={() => setShowCvReminder(false)}
+                className="p-1.5 rounded-lg hover:bg-white/60 text-[#92400E] text-[18px] leading-none flex-shrink-0"
+                aria-label="Close"
+              >×</button>
+            </div>
+            <div className="px-6 py-4 text-[13px] text-[#1A1A2E] leading-relaxed">
+              Add the matching CV code (e.g. CV1, CV3, CV11, CVTech) to the Procedures &amp; Fees list,
+              or sign the note without it if a convenience fee doesn't apply this time.
+            </div>
+            <div className="px-6 py-4 border-t border-[#E8E8E4] bg-[#FAFAF8] flex justify-end gap-2 flex-wrap">
+              <Button variant="secondary" size="sm" onClick={() => setShowCvReminder(false)}>
+                Let me add it
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => { setShowCvReminder(false); signNote({ skipCvReminder: true }) }}>
+                Sign anyway
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Soft POC-test reminder — fires when one or more POC-test
+          checkboxes are checked but their matching CPT codes aren't on
+          the note. Non-blocking: provider can close with X or "Let me
+          add them" (both return to the note), or click "Sign anyway"
+          to proceed. Sara 2026-12-07. */}
+      {showPocReminder && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border-l-8 border-[#EF9F27] overflow-hidden">
+            <div className="px-6 py-5 border-b border-[#E8E8E4] bg-[#FFF8E6] flex items-start justify-between gap-3">
+              <div>
+                <div className="font-display text-[17px] font-bold text-[#92400E]">Did you forget to add a test CPT code?</div>
+                <div className="text-[13px] text-[#78350F] mt-1">
+                  You checked a point-of-care test but the matching CPT isn't on the note yet.
+                </div>
+              </div>
+              <button
+                onClick={() => setShowPocReminder(false)}
+                className="p-1.5 rounded-lg hover:bg-white/60 text-[#92400E] text-[18px] leading-none flex-shrink-0"
+                aria-label="Close"
+              >×</button>
+            </div>
+            <div className="px-6 py-4 text-[13px] text-[#1A1A2E] space-y-2 leading-relaxed">
+              <ul className="list-disc pl-5 space-y-1">
+                {pocMissingList.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+            </div>
+            <div className="px-6 py-4 border-t border-[#E8E8E4] bg-[#FAFAF8] flex justify-end gap-2 flex-wrap">
+              <Button variant="secondary" size="sm" onClick={() => setShowPocReminder(false)}>
+                Let me add them
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => { setShowPocReminder(false); signNote({ skipCvReminder: true, skipPocReminder: true }) }}>
+                Sign anyway
               </Button>
             </div>
           </div>
