@@ -272,7 +272,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (sameFamilyMatch) return res.json(sameFamilyMatch)
 
         // (3b) Link to an existing provider-added record (no family yet) if
-        //      names + DOB all match — same logic as before, unchanged.
+        //      names + DOB all match. Prior to 2026-12-07 this only set
+        //      family_id + display_label — every other field the parent
+        //      had just typed on the intake form (allergies, meds,
+        //      insurance card photos, pharmacy, etc.) was silently
+        //      discarded. Now we MERGE: for each field, if the request
+        //      body has a non-empty value, it wins (parent is the most
+        //      current source of truth); otherwise keep whatever the
+        //      admin-created chart already had. Sara 2026-12-07.
         if (ln && date_of_birth) {
           const existing = await sql`
             SELECT id FROM children
@@ -284,7 +291,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             LIMIT 1`
           if (existing.length) {
             const [linked] = await sql`
-              UPDATE children SET family_id = ${familyId}::uuid, display_label = ${label}
+              UPDATE children SET
+                family_id        = ${familyId}::uuid,
+                display_label    = ${label},
+                gender           = COALESCE(${b.gender ?? null}, gender),
+                parent_phone     = COALESCE(NULLIF(${b.parent_phone ?? null}, ''), parent_phone),
+                parent_email     = COALESCE(NULLIF(${b.parent_email ?? null}, ''), parent_email),
+                parent_address   = COALESCE(NULLIF(${b.parent_address ?? null}, ''), parent_address),
+                parent_city      = COALESCE(NULLIF(${b.parent_city ?? null}, ''), parent_city),
+                parent_state     = COALESCE(NULLIF(${b.parent_state ?? null}, ''), parent_state),
+                parent_zip       = COALESCE(NULLIF(${b.parent_zip ?? null}, ''), parent_zip),
+                allergies            = COALESCE(NULLIF(${b.allergies ?? null},            ''), allergies),
+                current_medications  = COALESCE(NULLIF(${b.current_medications ?? null},  ''), current_medications),
+                medical_history      = COALESCE(NULLIF(${b.medical_history ?? null},      ''), medical_history),
+                vaccination_status   = COALESCE(NULLIF(${b.vaccination_status ?? null},   ''), vaccination_status),
+                insurance_provider   = COALESCE(NULLIF(${b.insurance_provider ?? null},   ''), insurance_provider),
+                insurance_member_id  = COALESCE(NULLIF(${b.insurance_member_id ?? null},  ''), insurance_member_id),
+                insurance_group_number = COALESCE(NULLIF(${b.insurance_group_number ?? null}, ''), insurance_group_number),
+                insurance_dependent_code = COALESCE(NULLIF(${b.insurance_dependent_code ?? null}, ''), insurance_dependent_code),
+                insurance_no_dependent_code = COALESCE(${b.insurance_no_dependent_code ?? null}, insurance_no_dependent_code),
+                insurance_subscriber_name  = COALESCE(NULLIF(${b.insurance_subscriber_name ?? null}, ''), insurance_subscriber_name),
+                insurance_subscriber_dob   = COALESCE((NULLIF(${b.insurance_subscriber_dob ?? null}, ''))::date, insurance_subscriber_dob),
+                insurance_subscriber_gender       = COALESCE(NULLIF(${b.insurance_subscriber_gender ?? null},       ''), insurance_subscriber_gender),
+                insurance_subscriber_relationship = COALESCE(NULLIF(${b.insurance_subscriber_relationship ?? null}, ''), insurance_subscriber_relationship),
+                insurance_card_front_url   = COALESCE(NULLIF(${b.insurance_card_front_url ?? null}, ''), insurance_card_front_url),
+                insurance_card_back_url    = COALESCE(NULLIF(${b.insurance_card_back_url  ?? null}, ''), insurance_card_back_url),
+                preferred_pharmacy         = COALESCE(NULLIF(${b.preferred_pharmacy ?? null}, ''), preferred_pharmacy),
+                dosespot_pharmacy_id       = COALESCE(${b.dosespot_pharmacy_id ?? null}, dosespot_pharmacy_id),
+                pcp                        = COALESCE(NULLIF(${b.pcp ?? null}, ''), pcp),
+                pcp_id                     = COALESCE((NULLIF(${b.pcp_id ?? null}, ''))::uuid, pcp_id),
+                previously_seen_by_phc     = COALESCE(${b.previously_seen_by_phc ?? null}, previously_seen_by_phc)
               WHERE id = ${existing[0].id}::uuid
               RETURNING *`
             return res.json(linked)
