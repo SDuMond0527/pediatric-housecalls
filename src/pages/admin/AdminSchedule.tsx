@@ -418,45 +418,61 @@ export function AdminSchedule() {
     if (!doneTarget) return
     setDoneSubmitting(true)
     const instructions = doneInstructions.trim() || null
-    // Update status first, then instructions. Both awaited so admin
-    // knows if the after-visit instructions didn't save.
-    await updateAppointment(doneTarget.id, { status: 'done' })
-    if (instructions) {
-      await updateAppointment(doneTarget.id, { after_visit_instructions: instructions })
-    }
-    if (instructions && doneTarget.charm_appointment_id) {
-      await updateBookingRequest(doneTarget.charm_appointment_id, { after_visit_instructions: instructions })
-    }
-    // Await + surface — parent needs the after-visit email to actually send.
     try {
-      await invokeNotifications({ type: 'post_visit_email', appointmentId: doneTarget.id })
+      // Mark done + save after-visit instructions. Wrapped 2026-12-07
+      // silent-failure sweep — previously a 500 on any of these awaits
+      // left the done-visit modal spinning and the appointment stuck as
+      // upcoming, while the admin thought the visit had been marked done.
+      await updateAppointment(doneTarget.id, { status: 'done' })
+      if (instructions) {
+        await updateAppointment(doneTarget.id, { after_visit_instructions: instructions })
+      }
+      if (instructions && doneTarget.charm_appointment_id) {
+        await updateBookingRequest(doneTarget.charm_appointment_id, { after_visit_instructions: instructions })
+      }
+      // Post-visit email — soft-fail. The visit status is already done
+      // at this point so the appointment doesn't need to roll back.
+      try {
+        await invokeNotifications({ type: 'post_visit_email', appointmentId: doneTarget.id })
+      } catch (e: any) {
+        alert(`Visit marked done but the after-visit email didn't send: ${e?.message ?? 'unknown error'}. Please resend it manually.`)
+      }
+      setAppointments(prev => prev.map(a => a.id === doneTarget!.id ? { ...a, status: 'done' } : a))
+      setDoneTarget(null)
+      setDoneInstructions('')
     } catch (e: any) {
-      alert(`Visit marked done but the after-visit email didn't send: ${e?.message ?? 'unknown error'}. Please resend it manually.`)
+      alert(`Couldn't mark the visit done: ${e?.message ?? 'unknown error'}. Please try again.`)
+    } finally {
+      setDoneSubmitting(false)
     }
-    setAppointments(prev => prev.map(a => a.id === doneTarget!.id ? { ...a, status: 'done' } : a))
-    setDoneTarget(null)
-    setDoneInstructions('')
-    setDoneSubmitting(false)
   }
 
   async function confirmCancelAppt() {
     if (!cancelApptTarget) return
     setCancelApptBusy(true)
-    await updateAppointment(cancelApptTarget.id, { status: 'cancelled' })
-    setAppointments(prev => prev.filter(a => a.id !== cancelApptTarget!.id))
-    invokeNotifications({ type: 'appointment_cancelled', appointmentId: cancelApptTarget.id }).catch(() => {})
-    if (cancelApptTarget.zone) {
-      invokeNotifications({
-        type: 'slot_opened',
-        providerId: cancelApptTarget.provider_id,
-        zone: cancelApptTarget.zone,
-        visitType: cancelApptTarget.visit_type,
-        date: cancelApptTarget.scheduled_date,
-        time: cancelApptTarget.scheduled_time,
-      }).catch(() => {})
+    try {
+      // Wrapped 2026-12-07 — previously a 500 on the cancel would still
+      // remove the appointment from the UI while it stayed upcoming in
+      // the DB, and the family would still show up expecting the visit.
+      await updateAppointment(cancelApptTarget.id, { status: 'cancelled' })
+      setAppointments(prev => prev.filter(a => a.id !== cancelApptTarget!.id))
+      invokeNotifications({ type: 'appointment_cancelled', appointmentId: cancelApptTarget.id }).catch(() => {})
+      if (cancelApptTarget.zone) {
+        invokeNotifications({
+          type: 'slot_opened',
+          providerId: cancelApptTarget.provider_id,
+          zone: cancelApptTarget.zone,
+          visitType: cancelApptTarget.visit_type,
+          date: cancelApptTarget.scheduled_date,
+          time: cancelApptTarget.scheduled_time,
+        }).catch(() => {})
+      }
+      setCancelApptTarget(null)
+    } catch (e: any) {
+      alert(`Couldn't cancel the appointment: ${e?.message ?? 'unknown error'}. Please try again.`)
+    } finally {
+      setCancelApptBusy(false)
     }
-    setCancelApptTarget(null)
-    setCancelApptBusy(false)
   }
 
   async function confirmReschedule() {
@@ -618,20 +634,29 @@ export function AdminSchedule() {
     // back to its hardcoded VISIT_DURATIONS map (which caused
     // overlap-check misalignment).
     const visitDurMin = byType[form.visit_type]?.duration_minutes ?? null
-    await createAppointmentWithOverlapRetry(
-      {
-        provider_id: form.provider_id,
-        visit_type: form.visit_type,
-        zone: form.zone || form.address || 'Unspecified',
-        scheduled_time: form.scheduled_time,
-        scheduled_date: form.scheduled_date,
-        status: 'upcoming',
-        notes: noteParts.length ? noteParts.join('|') : null,
-        duration_minutes: visitDurMin,
-        ...(resolvedChildId ? { child_id: resolvedChildId } : {}),
-      },
-      msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
-    )
+    // Wrapped 2026-12-07 silent-failure sweep — previously a 500 on the
+    // appointment create would bubble up uncaught; the modal would stay
+    // open with no error text and the form wouldn't reset, leaving the
+    // admin unsure whether the appointment had saved.
+    try {
+      await createAppointmentWithOverlapRetry(
+        {
+          provider_id: form.provider_id,
+          visit_type: form.visit_type,
+          zone: form.zone || form.address || 'Unspecified',
+          scheduled_time: form.scheduled_time,
+          scheduled_date: form.scheduled_date,
+          status: 'upcoming',
+          notes: noteParts.length ? noteParts.join('|') : null,
+          duration_minutes: visitDurMin,
+          ...(resolvedChildId ? { child_id: resolvedChildId } : {}),
+        },
+        msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
+      )
+    } catch (e: any) {
+      alert(`Couldn't create the appointment: ${e?.message ?? 'unknown error'}. Please try again.`)
+      return
+    }
 
     setModalOpen(false)
     fetchAppointments()

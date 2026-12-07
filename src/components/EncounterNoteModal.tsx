@@ -1432,6 +1432,12 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
     try {
       await updateEncounterNote(noteId, { is_signed: false })
       setIsSigned(false)
+    } catch (e: any) {
+      // Previously bubbled up uncaught — the saving spinner would reset
+      // via finally but nothing on screen told the provider the unlock
+      // had failed. Note-signing lifecycle is clinically / medico-legally
+      // sensitive, so surface the error explicitly. Sara 2026-12-07.
+      alert(`Couldn't unlock the note: ${e?.message ?? 'unknown error'}. Please try again.`)
     } finally {
       setSaving(false)
     }
