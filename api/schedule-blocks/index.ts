@@ -23,6 +23,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const sql = neon(process.env.DATABASE_URL!)
 
+  // Schema self-heal — this endpoint has silently 500'd for every
+  // schedule-block save for ~5.5 months (2026-06 → 2026-12-07) because
+  // the code writes to `all_day` / `reason` columns that were never
+  // added to the schedule_blocks table, and the legacy `label` /
+  // `date` columns were NOT NULL with no default. Becca Jones tried to
+  // block 11a-12:30p on 2026-12-07 and got a patient booked into the
+  // 11a slot because her block never persisted. Sara 2026-12-07: never
+  // let this pattern happen again — bootstrap the needed columns +
+  // loosen the legacy NOT NULLs on every request. Fast enough to be a
+  // no-op after first run (ADD COLUMN IF NOT EXISTS + ALTER DROP
+  // NOT NULL are both idempotent).
+  try {
+    await sql`ALTER TABLE schedule_blocks ADD COLUMN IF NOT EXISTS all_day boolean NOT NULL DEFAULT false`
+    await sql`ALTER TABLE schedule_blocks ADD COLUMN IF NOT EXISTS reason text`
+    await sql`ALTER TABLE schedule_blocks ALTER COLUMN label DROP NOT NULL`
+    await sql`ALTER TABLE schedule_blocks ALTER COLUMN date  DROP NOT NULL`
+    await sql`ALTER TABLE schedule_blocks ALTER COLUMN start_time DROP NOT NULL`
+    await sql`ALTER TABLE schedule_blocks ALTER COLUMN end_time   DROP NOT NULL`
+  } catch (bootErr: any) {
+    console.error('[schedule-blocks] schema bootstrap failed (non-fatal):', bootErr?.message)
+  }
+
   const providerRows = await sql`SELECT practice_id FROM providers WHERE cognito_sub = ${sub} LIMIT 1`
   if (!providerRows.length) return res.status(403).json({ error: 'Provider not found' })
   const practiceId = providerRows[0].practice_id as string

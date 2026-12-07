@@ -356,6 +356,7 @@ export function Today() {
   const [blocks, setBlocks] = useState<ScheduleBlock[]>([])
   const [blocking, setBlocking] = useState(false)
   const [blockSubmitting, setBlockSubmitting] = useState(false)
+  const [blockError, setBlockError] = useState<string | null>(null)
   const [blockForm, setBlockForm] = useState({
     mode: 'single' as 'single' | 'range',
     startDate: '',
@@ -779,28 +780,44 @@ export function Today() {
   }
 
   async function submitBlock() {
-    if (!provider || !blockForm.startDate) return
-    if (!blockForm.allDay && (!blockForm.startTime || !blockForm.endTime)) return
+    setBlockError(null)
+    if (!provider) { setBlockError('No provider loaded. Refresh the page and try again.'); return }
+    if (!blockForm.startDate) { setBlockError('Pick a date before saving.'); return }
+    if (!blockForm.allDay && (!blockForm.startTime || !blockForm.endTime)) {
+      setBlockError('Timed blocks need both a start and end time.'); return
+    }
     setBlockSubmitting(true)
-
-    await createScheduleBlock({
-      provider_id: provider.id,
-      start_date: blockForm.startDate,
-      end_date: blockForm.mode === 'range' ? blockForm.endDate : blockForm.startDate,
-      all_day: blockForm.allDay,
-      start_time: blockForm.allDay ? null : blockForm.startTime,
-      end_time: blockForm.allDay ? null : blockForm.endTime,
-      reason: blockForm.reason || null,
-    })
-
-    setBlockSubmitting(false)
-    setBlocking(false)
-    fetchBlocks()
+    try {
+      await createScheduleBlock({
+        provider_id: provider.id,
+        start_date: blockForm.startDate,
+        end_date: blockForm.mode === 'range' ? blockForm.endDate : blockForm.startDate,
+        all_day: blockForm.allDay,
+        start_time: blockForm.allDay ? null : blockForm.startTime,
+        end_time: blockForm.allDay ? null : blockForm.endTime,
+        reason: blockForm.reason || null,
+      })
+      setBlocking(false)
+      await fetchBlocks()
+    } catch (e: any) {
+      // Previously this swallowed every error — no popup, no clear
+      // state, modal left spinning. Becca Jones 2026-12-07 thought her
+      // 11a-12:30p block saved; it never did, the endpoint was 500ing
+      // on a column mismatch, and a patient got booked into the slot.
+      // Sara 2026-12-07: never let a Save silently fail again.
+      setBlockError(e?.message ?? 'Something went wrong saving the block. Please try once more. If it still fails, text Sara.')
+    } finally {
+      setBlockSubmitting(false)
+    }
   }
 
   async function deleteBlock(id: string) {
-    await deleteScheduleBlock(id)
-    setBlocks(prev => prev.filter(b => b.id !== id))
+    try {
+      await deleteScheduleBlock(id)
+      setBlocks(prev => prev.filter(b => b.id !== id))
+    } catch (e: any) {
+      alert(`Couldn't delete the block: ${e?.message ?? 'unknown error'}. Please try again.`)
+    }
   }
 
   const done = appts.filter(a => a.status === 'done').length
@@ -1575,8 +1592,14 @@ export function Today() {
               </div>
             </div>
 
+            {blockError && (
+              <div className="p-3 rounded-lg bg-[#FCEBEB] border border-[#FCA5A5] text-[13px] text-[#791F1F]">
+                {blockError}
+              </div>
+            )}
+
             <div className="flex gap-2">
-              <Button variant="secondary" className="flex-1" onClick={() => setBlocking(false)}>Cancel</Button>
+              <Button variant="secondary" className="flex-1" onClick={() => { setBlockError(null); setBlocking(false) }}>Cancel</Button>
               <Button variant="primary" className="flex-1"
                 disabled={!blockForm.startDate || (!blockForm.allDay && (!blockForm.startTime || !blockForm.endTime))}
                 loading={blockSubmitting}
