@@ -120,10 +120,19 @@ export function AdminWaitlist() {
     if (editName) map['Patient'] = editName; else delete map['Patient']
     if (editPhone) map['Phone'] = editPhone; else delete map['Phone']
     if (editEmail) map['Email'] = editEmail; else delete map['Email']
-    await updateWaitlistEntry(editEntry.id, { notes: rebuildNotes(map) })
-    setEditEntry(null)
-    setEditSubmitting(false)
-    fetchEntries()
+    // Silent-failure guard added 2026-12-07. Without this, a 500 would
+    // close the modal and re-fetch, hiding the fact that the edit never
+    // persisted — admin thinks they updated the entry, waitlist card
+    // still shows the old contact info on the next load.
+    try {
+      await updateWaitlistEntry(editEntry.id, { notes: rebuildNotes(map) })
+      setEditEntry(null)
+      fetchEntries()
+    } catch (e: any) {
+      alert(`Couldn't save the waitlist edit: ${e?.message ?? 'unknown error'}. Please try again.`)
+    } finally {
+      setEditSubmitting(false)
+    }
   }
 
   function setField(k: keyof typeof EMPTY_ADD, v: string) {

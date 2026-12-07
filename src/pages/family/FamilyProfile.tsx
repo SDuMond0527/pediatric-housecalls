@@ -260,7 +260,13 @@ export function FamilyProfile() {
       setSavingChildId(null)
       return
     }
-    await refreshFamily()
+    // refreshFamily moved inside its own try so a 500 here can no
+    // longer leave the save button spinning indefinitely. The save
+    // itself already succeeded; the refresh failure is informational.
+    // Sara 2026-12-07 silent-failure audit.
+    try {
+      await refreshFamily()
+    } catch { /* soft-fail — the save already succeeded */ }
     setSavingChildId(null)
     setSavedChildId(child.id)
     setTimeout(() => setSavedChildId(null), 2500)

@@ -1342,6 +1342,11 @@ export function BookVisit() {
       // form is now always visible so parents can edit identity on
       // returning kids too. COALESCE keeps existing values when a
       // field is null.
+      // Silent `.catch(() => {})` removed 2026-12-07. Previously a 500
+      // on this update let the waitlist entry succeed while the child's
+      // identity edits silently failed — parent thought they'd corrected
+      // the name/DOB, chart stayed stale. Let the error propagate to the
+      // outer submitWaitlist try/catch so the parent sees it.
       await updateChild(childId, {
         first_name:  intake.firstName || null,
         last_name:   intake.lastName || null,
@@ -1349,7 +1354,7 @@ export function BookVisit() {
         date_of_birth: intake.dateOfBirth || null,
         gender:      intake.gender || null,
         phi_sharing_consent: intake.phiSharingConsent,
-      }).catch(() => {})
+      })
 
       // Full profile save — runs for ALL children (new + returning) so any
       // updates the parent made in intake persist.
@@ -1381,7 +1386,12 @@ export function BookVisit() {
         parent_city:                       booking.city || null,
         parent_state:                      booking.state || null,
         parent_zip:                        booking.zip || null,
-      }).catch(() => {})
+      })
+      // Silent `.catch(() => {})` removed 2026-12-07 — same reason as
+      // the identity-only call above: a 500 on the child profile save
+      // was silently discarded while the waitlist entry still succeeded,
+      // leaving the family convinced their updates had persisted when
+      // they hadn't.
     }
 
     // Build waitlist notes from the ALREADY-COLLECTED intake data (not from a

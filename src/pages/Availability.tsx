@@ -267,8 +267,16 @@ export function Availability() {
   }
 
   async function removeZone(id: string) {
-    await deleteZoneRestriction(id)
-    setZoneRestrictions(prev => prev.filter(z => z.id !== id))
+    // Silent-failure guard added 2026-12-07 — previously a 500 would
+    // leave the zone removed from the UI but still present in the DB,
+    // creating a confusing "I deleted this but it keeps coming back"
+    // experience on the next page load.
+    try {
+      await deleteZoneRestriction(id)
+      setZoneRestrictions(prev => prev.filter(z => z.id !== id))
+    } catch (e) {
+      alert('Failed to remove zone restriction: ' + (e instanceof Error ? e.message : 'Unknown error'))
+    }
   }
 
   async function addTimeBlock() {
@@ -288,8 +296,13 @@ export function Availability() {
   }
 
   async function removeBlock(id: string) {
-    await deleteTimeBlock(id)
-    setTimeBlocks(prev => prev.filter(b => b.id !== id))
+    // Silent-failure guard added 2026-12-07 — same reason as removeZone.
+    try {
+      await deleteTimeBlock(id)
+      setTimeBlocks(prev => prev.filter(b => b.id !== id))
+    } catch (e) {
+      alert('Failed to remove time block: ' + (e instanceof Error ? e.message : 'Unknown error'))
+    }
   }
 
   async function addOverride() {

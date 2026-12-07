@@ -493,8 +493,16 @@ export function Waitlist() {
   }, [entries])
 
   async function updateStatus(id: string, status: string) {
-    await updateWaitlistEntry(id, { status })
-    fetchEntries()
+    // Silent-failure guard added 2026-12-07 — without this, a 500 would
+    // bubble up and the fetchEntries() below would never run, leaving the
+    // UI showing stale state (e.g. an entry that the admin tried to
+    // remove still shows as active).
+    try {
+      await updateWaitlistEntry(id, { status })
+      fetchEntries()
+    } catch (e: any) {
+      alert(`Couldn't update the waitlist entry: ${e?.message ?? 'unknown error'}. Please refresh and try again.`)
+    }
   }
 
   async function acceptEntry() {

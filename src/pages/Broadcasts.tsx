@@ -360,40 +360,56 @@ export function Broadcasts() {
     }
     if (!isSolo) noteParts.push(`Request: ${bc.request_type}`)
 
-    await createAppointmentWithOverlapRetry(
-      {
-        provider_id: provider.id,
-        visit_type: bc.visit_type || (bc.request_type === 'In-person house call' ? 'In-home sick visit' : 'Video telemedicine'),
-        zone: bc.patient_address || (bc as any).zone || 'Broadcast',
-        scheduled_time: acceptTime,
-        scheduled_date: acceptDate,
-        ...(resolvedChildId ? { child_id: resolvedChildId } : {}),
-        status: 'upcoming',
-        notes: noteParts.join('|'),
-      },
-      msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
-    )
+    // Silent-failure guard added 2026-12-07 — without the try/catch,
+    // a 500 on either the appointment create OR the broadcast close
+    // would leave the UI inconsistent: the broadcast would vanish from
+    // the list but the appointment would never be booked, or the
+    // appointment would book but the broadcast would stay open and get
+    // claimed by a second provider.
+    try {
+      await createAppointmentWithOverlapRetry(
+        {
+          provider_id: provider.id,
+          visit_type: bc.visit_type || (bc.request_type === 'In-person house call' ? 'In-home sick visit' : 'Video telemedicine'),
+          zone: bc.patient_address || (bc as any).zone || 'Broadcast',
+          scheduled_time: acceptTime,
+          scheduled_date: acceptDate,
+          ...(resolvedChildId ? { child_id: resolvedChildId } : {}),
+          status: 'upcoming',
+          notes: noteParts.join('|'),
+        },
+        msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
+      )
 
-    await updateBroadcast(bc.id, { is_open: false })
+      await updateBroadcast(bc.id, { is_open: false })
 
-    invokeNotifications({
-      type: 'broadcast_accepted',
-      broadcastId: bc.id,
-      acceptedByName: provider.name,
-      acceptedById: provider.id,
-      acceptedDate: acceptDate,
-      acceptedTime: acceptTime,
-    }).catch(() => {})
+      invokeNotifications({
+        type: 'broadcast_accepted',
+        broadcastId: bc.id,
+        acceptedByName: provider.name,
+        acceptedById: provider.id,
+        acceptedDate: acceptDate,
+        acceptedTime: acceptTime,
+      }).catch(() => {})
 
-    setBroadcasts(prev => prev.filter(b => b.id !== bc.id))
-    setActing(null)
+      setBroadcasts(prev => prev.filter(b => b.id !== bc.id))
+    } catch (e: any) {
+      alert(`Couldn't accept this broadcast: ${e?.message ?? 'unknown error'}. The broadcast is still open — please refresh and try again.`)
+    } finally {
+      setActing(null)
+    }
   }
 
   async function pass(id: string) {
     setActing(id)
-    await updateBroadcast(id, { is_open: false })
-    setBroadcasts(prev => prev.filter(b => b.id !== id))
-    setActing(null)
+    try {
+      await updateBroadcast(id, { is_open: false })
+      setBroadcasts(prev => prev.filter(b => b.id !== id))
+    } catch (e: any) {
+      alert(`Couldn't pass on this broadcast: ${e?.message ?? 'unknown error'}. Please refresh and try again.`)
+    } finally {
+      setActing(null)
+    }
   }
 
   const isCmaRequest = form.request_type === 'CMA needed — in-home visit'

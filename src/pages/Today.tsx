@@ -518,24 +518,31 @@ export function Today() {
     if (!doneTarget) return
     setDoneSubmitting(true)
     const instructions = doneInstructions.trim() || null
-    await updateAppointment(doneTarget.id, { status: 'done', after_visit_instructions: instructions })
-    if (instructions && doneTarget.charm_appointment_id) {
-      // Await so a failure to record instructions surfaces; previously
-      // `void` meant the provider believed the note went out when it
-      // might have silently 500'd.
-      await updateBookingRequest(doneTarget.charm_appointment_id, { after_visit_instructions: instructions })
-    }
-    // Await + surface — if the post-visit email fails, the family won't
-    // get their after-visit instructions; provider needs to know.
     try {
-      await invokeNotifications({ type: 'post_visit_email', appointmentId: doneTarget.id, instructions })
+      // Mark the appointment done + persist after-visit instructions.
+      // Wrapped 2026-12-07 so a 500 can no longer leave the provider
+      // thinking the visit was marked done while the appointment stays
+      // upcoming in the DB (same silent-failure class as the
+      // schedule_blocks bug found earlier today).
+      await updateAppointment(doneTarget.id, { status: 'done', after_visit_instructions: instructions })
+      if (instructions && doneTarget.charm_appointment_id) {
+        await updateBookingRequest(doneTarget.charm_appointment_id, { after_visit_instructions: instructions })
+      }
+      // Post-visit email — soft-fail. Surface the error but don't block
+      // the done-mark since the appointment status has already flipped.
+      try {
+        await invokeNotifications({ type: 'post_visit_email', appointmentId: doneTarget.id, instructions })
+      } catch (e: any) {
+        alert(`Visit marked done but the after-visit email didn't send: ${e?.message ?? 'unknown error'}. Please resend it manually.`)
+      }
+      setAppts(prev => prev.map(a => a.id === doneTarget!.id ? { ...a, status: 'done' } : a))
+      setDoneTarget(null)
+      setDoneInstructions('')
     } catch (e: any) {
-      alert(`Visit marked done but the after-visit email didn't send: ${e?.message ?? 'unknown error'}. Please resend it manually.`)
+      alert(`Couldn't mark the visit done: ${e?.message ?? 'unknown error'}. Please try again. If this keeps failing text Sara.`)
+    } finally {
+      setDoneSubmitting(false)
     }
-    setAppts(prev => prev.map(a => a.id === doneTarget!.id ? { ...a, status: 'done' } : a))
-    setDoneTarget(null)
-    setDoneInstructions('')
-    setDoneSubmitting(false)
   }
 
   function openAdd() {
