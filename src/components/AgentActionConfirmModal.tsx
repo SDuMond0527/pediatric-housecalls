@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { AlertTriangle, Check, X, Loader2 } from 'lucide-react'
-import { agentAuthorizeProposal } from '../lib/api'
+import { agentAuthorizeProposal, getDoseSpotSSO } from '../lib/api'
 
 // Confirmation modal for agent write proposals (Phase 1).
 //
@@ -35,10 +35,38 @@ export function AgentActionConfirmModal({
     if (busy) return
     setBusy(action)
     setErr('')
+
+    // Pre-open a blank tab inside the click handler so the browser
+    // treats the eventual DoseSpot navigation as part of this user
+    // gesture. If we waited for the server round-trip before calling
+    // window.open, Safari + Chrome popup blockers would eat it.
+    // Only prescriptions need the follow-on DoseSpot sign-and-send;
+    // other proposal kinds don't open a tab.
+    const needsDoseSpot = action === 'authorize' && proposal.kind === 'prescription'
+    const dsTab: Window | null = needsDoseSpot ? window.open('about:blank', '_blank') : null
+
     try {
       const r = await agentAuthorizeProposal(proposal.id, action)
+
+      // If the server tells us to open DoseSpot, resolve the per-child
+      // SSO URL and point the pre-opened tab at it. Failures here are
+      // non-fatal — the agent did its job; the prescriber can open
+      // DoseSpot from the chart header and the staged Rx will be
+      // waiting for them.
+      if (dsTab && r.next_action?.kind === 'open_dosespot') {
+        try {
+          const sso = await getDoseSpotSSO(r.next_action.child_id)
+          dsTab.location.href = sso.ssoUrl
+        } catch {
+          dsTab.close()
+        }
+      } else if (dsTab) {
+        dsTab.close()
+      }
+
       onDecided({ authorized: action === 'authorize', message: r.message })
     } catch (e: any) {
+      if (dsTab) dsTab.close()
       setErr(e?.message ?? 'Authorization failed')
       setBusy(null)
     }

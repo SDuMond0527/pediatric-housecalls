@@ -2221,6 +2221,9 @@ export interface AgentAuthorizeResponse {
   proposal: { id: string; kind: string; status: string; payload: any; decided_at: string }
   pending_execution?: boolean
   message: string
+  /** When set, the client should open the named vendor UI for the prescriber
+   *  to finish the workflow (sign + send for prescriptions, etc.). */
+  next_action?: { kind: 'open_dosespot'; child_id: string }
 }
 export const agentAuthorizeProposal = (proposalId: string, action: 'authorize' | 'cancel') =>
   apiFetch<AgentAuthorizeResponse>(`/api/agent/authorize/${proposalId}`, {

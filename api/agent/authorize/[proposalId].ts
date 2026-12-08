@@ -5,7 +5,6 @@ import {
   getDoseSpotToken,
   ensureDoseSpotPatient,
   createCodedPrescription,
-  sendPrescriptions,
 } from '../dosespot.js'
 
 // POST /api/agent/authorize/[proposalId]
@@ -136,7 +135,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // DoseSpot button carries over without re-create.
     const dsPatientId = await ensureDoseSpotPatient(patient.child_id, provider.practice_id, token, sql)
 
-    // Create the prescription.
+    // Create (stage) the prescription in DoseSpot. We DO NOT call
+    // DoseSpot's send-prescription endpoint ourselves — only the
+    // prescriber with their credentials can legally transmit, so
+    // DoseSpot refuses server-side send attempts with a 401. The
+    // agent's job is "prepare"; the prescriber signs + sends from
+    // inside the DoseSpot UI. Sara 2026-12-08: the previous
+    // transmit-then-report-failure path looked like a hard error even
+    // though the Rx was correctly staged.
     const created = await createCodedPrescription({
       patientId:         dsPatientId,
       pharmacyId:        pharmacy.dosespot_pharmacy_id,
@@ -149,24 +155,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       pharmacyNotes:     rx.notes_to_pharmacist ?? null,
     }, token)
 
-    // Transmit to the pharmacy. If send fails, the Rx is still in
-    // DoseSpot in draft form — Sara can finish it in DoseSpot's UI.
-    // We surface that distinction in the response so she knows
-    // whether CVS has it or whether she needs to intervene.
-    let sent: any
-    let sendError: string | null = null
-    try {
-      sent = await sendPrescriptions(dsPatientId, [created.PrescriptionId], token)
-    } catch (e: any) {
-      sendError = e?.message ?? String(e)
-    }
-
     executionResult = {
       dosespot_patient_id: dsPatientId,
       dosespot_prescription_id: created.PrescriptionId,
-      sent: !sendError,
-      send_error: sendError,
-      send_response: sent ?? null,
+      sent: false,                 // never sent by us — prescriber signs from DoseSpot
+      send_error: null,
+      send_response: null,
     }
   } catch (e: any) {
     // Mark the proposal as failed (not cancelled) and surface the
@@ -189,7 +183,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     })
   }
 
-  const finalStatus = executionResult.sent ? 'executed' : 'authorized_pending_send'
+  // 'authorized_pending_send' = agent staged the Rx in DoseSpot; the
+  // prescriber still needs to sign + send from DoseSpot. There is no
+  // 'executed' terminal state via the agent on purpose.
+  const finalStatus = 'authorized_pending_send'
   const [updated] = await sql`
     UPDATE agent_proposals
     SET status = ${finalStatus}, decided_at = NOW(),
@@ -199,15 +196,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     await sql`
       INSERT INTO phi_audit_log (provider_id, action, resource_type, resource_id)
-      VALUES (${provider.id}::uuid, ${executionResult.sent ? 'agent_proposal_executed' : 'agent_proposal_sent_failed'}, 'agent_proposal', ${proposalId})`
+      VALUES (${provider.id}::uuid, 'agent_proposal_staged_in_dosespot', 'agent_proposal', ${proposalId})`
   } catch {}
 
+  // Tell the client to pop DoseSpot open for this child so the
+  // prescriber lands directly on the staged Rx and can sign it.
   return res.status(200).json({
     ok: true,
     proposal: updated,
-    pending_execution: !executionResult.sent,
-    message: executionResult.sent
-      ? `Sent to pharmacy. DoseSpot prescription ID ${executionResult.dosespot_prescription_id}.`
-      : `Prescription created in DoseSpot (ID ${executionResult.dosespot_prescription_id}) but the transmission to the pharmacy failed: ${executionResult.send_error}. Open DoseSpot to transmit manually.`,
+    pending_execution: true,
+    next_action: { kind: 'open_dosespot', child_id: patient.child_id },
+    message: `Prescription staged in DoseSpot (ID ${executionResult.dosespot_prescription_id}). Opening DoseSpot so you can sign and send it to the pharmacy.`,
   })
 }
