@@ -316,7 +316,7 @@ export async function ensureDoseSpotPatient(
   token: string,
   sql: ReturnType<typeof neon>,
 ): Promise<number> {
-  const [row] = await sql`
+  const rows = await sql`
     SELECT c.id, c.first_name, c.last_name, c.date_of_birth, c.gender,
            c.dosespot_patient_id,
            c.parent_phone, c.parent_address, c.parent_city, c.parent_state, c.parent_zip,
@@ -324,7 +324,8 @@ export async function ensureDoseSpotPatient(
     FROM children c
     LEFT JOIN family_profiles fp ON fp.id = c.family_id
     WHERE c.id = ${childId}::uuid AND c.practice_id = ${practiceId}::uuid
-    LIMIT 1`
+    LIMIT 1` as any[]
+  const row = rows[0]
   if (!row) throw new Error('Patient not found in this practice')
 
   if (row.dosespot_patient_id) {

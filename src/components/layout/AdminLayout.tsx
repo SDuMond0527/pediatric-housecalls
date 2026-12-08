@@ -225,8 +225,18 @@ export function AdminLayout() {
   const [supplyPendingCount, setSupplyPendingCount] = useState(0)
 
   useEffect(() => {
-    if (!loading && !user) navigate('/login')
-  }, [user, loading])
+    if (loading) return
+    if (!user) { navigate('/login'); return }
+    // Non-admins must not see /admin/* surfaces. The sidebar's "Switch
+    // to admin view" button is already is_admin-gated, but browser
+    // history, bookmarks, or a shared URL can still drop a regular
+    // provider onto an admin route. Bounce them to the provider
+    // homepage instead of silently rendering admin-only data.
+    // Sara 2026-12-08 — Dr. Daly reported seeing admin stuff on login.
+    if (provider && !(provider as any).is_admin && !(provider as any).is_super_admin) {
+      navigate('/today', { replace: true })
+    }
+  }, [user, provider, loading])
 
   useEffect(() => {
     if (!user) return

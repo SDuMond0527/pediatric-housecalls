@@ -278,7 +278,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (sendResult.ok) {
     await sql`UPDATE provider_invites SET email_sent_at = NOW() WHERE id = ${invite.id}::uuid`
   } else {
-    await sql`UPDATE provider_invites SET email_send_error = ${sendResult.error} WHERE id = ${invite.id}::uuid`
+    await sql`UPDATE provider_invites SET email_send_error = ${(sendResult as { ok: false; error: string }).error} WHERE id = ${invite.id}::uuid`
   }
 
   return res.status(200).json({
@@ -286,6 +286,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     invite_id: invite.id,
     onboarding_url: onboardingUrl,
     email_sent: sendResult.ok,
-    email_error: sendResult.ok ? null : sendResult.error,
+    email_error: sendResult.ok ? null : (sendResult as { ok: false; error: string }).error,
   })
 }
