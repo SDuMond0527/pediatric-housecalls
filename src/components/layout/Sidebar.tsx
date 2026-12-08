@@ -95,12 +95,12 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
 
   return (
     <aside className="w-[220px] h-screen bg-[#1A1A2E] flex flex-col fixed left-0 top-0 z-40">
-      <div className="px-5 py-5 border-b border-white/8">
+      <div className="px-5 py-5 border-b border-white/8 flex-shrink-0">
         <div className="font-display text-base font-medium text-white leading-snug">{provider?.practice_name || PRACTICE_NAME}</div>
         <div className="text-[11px] text-white/40 mt-0.5">Provider portal</div>
       </div>
 
-      <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2.5">
+      <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2.5 flex-shrink-0">
         <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-medium flex-shrink-0"
           style={{ background: provider.avatar_color, color: provider.avatar_text_color }}>
           {provider.initials}
@@ -111,7 +111,13 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
         </div>
       </div>
 
-      <nav className="flex-1 py-3 space-y-0.5">
+      {/* Nav is the ONLY flex child allowed to grow; everything above and
+          below is flex-shrink-0 so the footer (Switch to admin view / Sign
+          out) can never get pushed off the bottom. nav scrolls on its own
+          when the item list is taller than the available space. Sara
+          2026-12-08 — lost sight of the admin-view toggle on a maximized
+          screen because nav had no overflow and no scrollbar. */}
+      <nav className="flex-1 min-h-0 overflow-y-auto py-3 space-y-0.5">
         {visibleNav.map(({ to, icon: Icon, label, badge, resultsBadge }) => {
           const resultsBadgeCount = resultsBadge ? resultsBadge(resultsCounts) : 0
           return (
@@ -137,7 +143,7 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
         })}
       </nav>
 
-      <div className="px-5 py-4 border-t border-white/8">
+      <div className="px-5 py-4 border-t border-white/8 flex-shrink-0">
         <div className="flex items-center gap-2 mb-3">
           <div className="w-2 h-2 rounded-full bg-[#1D9E75]" />
           <span className="text-[12px] text-white/50">On duty today</span>
