@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Megaphone, Eye, Send, AlertCircle, CheckCircle2, Mail } from 'lucide-react'
+import { Megaphone, Eye, Send, AlertCircle, CheckCircle2, Mail, Image as ImageIcon } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import {
   previewMarketingAudience,
   sendMarketingCampaign,
   sendMarketingTest,
   getMarketingCampaigns,
+  uploadMarketingImage,
   type MarketingAudience,
   type MarketingCampaign,
   type MarketingFilters,
@@ -57,6 +58,9 @@ export function AdminMarketing() {
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const previewRef = useRef<HTMLIFrameElement>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [uploadingImage, setUploadingImage] = useState(false)
 
   const filters: MarketingFilters = useMemo(() => ({
     states: states.size > 0 ? Array.from(states) : undefined,
@@ -87,6 +91,37 @@ export function AdminMarketing() {
       if (next.has(s)) next.delete(s); else next.add(s)
       return next
     })
+  }
+
+  async function handleInsertImage(file: File) {
+    setUploadingImage(true)
+    setResult(null)
+    try {
+      const url = await uploadMarketingImage(file)
+      const tag = `\n<p><img src="${url}" alt="" style="max-width:100%;height:auto;border:0;display:block;margin:12px 0;" /></p>\n`
+      // Insert at the cursor position if the textarea is focused; otherwise
+      // append to the end so Sara never has to hunt for where it landed.
+      const el = bodyRef.current
+      if (el && document.activeElement === el) {
+        const start = el.selectionStart ?? html.length
+        const end = el.selectionEnd ?? html.length
+        const next = html.slice(0, start) + tag + html.slice(end)
+        setHtml(next)
+        // Restore caret just past the inserted tag on the next tick.
+        requestAnimationFrame(() => {
+          el.focus()
+          const caret = start + tag.length
+          el.setSelectionRange(caret, caret)
+        })
+      } else {
+        setHtml(prev => prev + tag)
+      }
+    } catch (e: any) {
+      setResult({ ok: false, msg: e?.message ?? 'Image upload failed' })
+    } finally {
+      setUploadingImage(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
   }
 
   async function handlePreview() {
@@ -173,8 +208,29 @@ export function AdminMarketing() {
             </div>
 
             <div>
-              <label className={labelCls}>Body (HTML)</label>
+              <div className="flex items-end justify-between mb-1.5">
+                <label className={`${labelCls} mb-0`}>Body (HTML)</label>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => fileRef.current?.click()}
+                  loading={uploadingImage}
+                >
+                  <ImageIcon size={13} className="mr-1" /> Insert photo
+                </Button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0]
+                    if (f) handleInsertImage(f)
+                  }}
+                />
+              </div>
               <textarea
+                ref={bodyRef}
                 value={html}
                 onChange={e => setHtml(e.target.value)}
                 className={`${inputCls} font-mono text-[12px]`}
@@ -182,7 +238,7 @@ export function AdminMarketing() {
                 placeholder="<p>Hi there,</p>..."
               />
               <p className="text-[11px] text-[#1A1A2E]/50 mt-1.5">
-                Plain HTML. A branded wrapper + unsubscribe link are added automatically.
+                Plain HTML. A branded wrapper + unsubscribe link are added automatically. Insert photo drops an &lt;img&gt; tag at your cursor.
               </p>
             </div>
 

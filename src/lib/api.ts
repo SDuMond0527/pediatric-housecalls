@@ -1019,6 +1019,24 @@ export const hl7DryRun = (message: string) =>
     method: 'POST', body: JSON.stringify({ message }),
   })
 
+// ── Marketing campaign image upload ───────────────────────────
+// Returns a public blob URL that can be embedded as <img src="…"> in
+// a marketing email body. Resend fetches the URL when delivering so
+// no attachment / inline-cid wiring is needed.
+export async function uploadMarketingImage(file: File): Promise<string> {
+  const { fetchAuthSession } = await import('aws-amplify/auth')
+  const session = await fetchAuthSession()
+  const token = session.tokens?.accessToken?.toString() ?? ''
+  const response = await fetch(`/api/upload-marketing-image?filename=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': file.type },
+    body: file,
+  })
+  if (!response.ok) throw new Error('Image upload failed')
+  const data = await response.json()
+  return data.url as string
+}
+
 // ── Note photo upload ─────────────────────────────────────────
 export async function uploadNotePhoto(file: File): Promise<string> {
   const { fetchAuthSession } = await import('aws-amplify/auth')
