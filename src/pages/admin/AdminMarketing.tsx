@@ -19,6 +19,26 @@ type ActivityWindow = 'any' | 'within' | 'older_than' | 'never'
 const inputCls = 'w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-[13px] focus:outline-none focus:border-[#7F77DD]'
 const labelCls = 'block text-[11px] font-medium text-[#1A1A2E] mb-1.5 uppercase tracking-wider'
 
+// Render the compose box into real HTML. The box accepts raw HTML (so
+// <a>, <b>, <img>, etc. still work) but auto-wraps plain-text blocks in
+// <p> tags and converts single newlines to <br />. Blank line = new
+// paragraph, exactly like a chat composer. Sara 2026-12-08 — she typed
+// nicely spaced paragraphs and the preview crammed them because HTML
+// collapses whitespace unless you wrap in block tags yourself.
+const BLOCK_TAG_START = /^<\s*(p|div|table|ul|ol|h[1-6]|img|blockquote|pre|hr|figure|section)\b/i
+function renderMarketingBody(raw: string): string {
+  return raw
+    .split(/\n\s*\n/)
+    .map(block => {
+      const trimmed = block.trim()
+      if (!trimmed) return ''
+      if (BLOCK_TAG_START.test(trimmed)) return trimmed
+      return '<p>' + trimmed.replace(/\n/g, '<br />') + '</p>'
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
 function fmtDate(d: string | null): string {
   if (!d) return '—'
   const dt = new Date(d)
@@ -44,7 +64,7 @@ export function AdminMarketing() {
 
   // Compose state
   const [subject, setSubject] = useState('')
-  const [html, setHtml] = useState(`<p>Hi there,</p>\n<p></p>\n<p>— ${practiceName}</p>`)
+  const [html, setHtml] = useState(`Hi there,\n\n\n\n— ${practiceName}`)
   const [states, setStates] = useState<Set<string>>(new Set())
   const [ageMin, setAgeMin] = useState('')
   const [ageMax, setAgeMax] = useState('')
@@ -79,11 +99,15 @@ export function AdminMarketing() {
   // re-run audience preview before sending.
   useEffect(() => { setAudience(null) }, [filters])
 
-  // Live HTML preview via iframe srcdoc.
+  // Rendered HTML — plain-text paragraphs get wrapped in <p>, raw HTML
+  // passes through. Used for both the live preview and whatever we send.
+  const renderedHtml = useMemo(() => renderMarketingBody(html), [html])
+
+  // Live preview via iframe srcdoc.
   useEffect(() => {
     if (!previewRef.current) return
-    previewRef.current.srcdoc = `<style>body{font-family:-apple-system,Segoe UI,sans-serif;color:#1A1A2E;padding:12px;margin:0;}</style>${html}`
-  }, [html])
+    previewRef.current.srcdoc = `<style>body{font-family:-apple-system,Segoe UI,sans-serif;color:#1A1A2E;padding:12px;margin:0;line-height:1.5;} p{margin:0 0 12px 0;}</style>${renderedHtml}`
+  }, [renderedHtml])
 
   const toggleState = (s: string) => {
     setStates(prev => {
@@ -143,7 +167,7 @@ export function AdminMarketing() {
     setSendingTest(true)
     setResult(null)
     try {
-      const r = await sendMarketingTest({ subject, html })
+      const r = await sendMarketingTest({ subject, html: renderedHtml })
       setResult({ ok: true, msg: r.skipped ? `Test skipped — Resend not configured. (Would have gone to ${r.to}.)` : `Test sent to ${r.to}. Check your inbox.` })
     } catch (e: any) {
       setResult({ ok: false, msg: e?.message ?? 'Test send failed' })
@@ -165,7 +189,7 @@ export function AdminMarketing() {
     setResult(null)
     try {
       const r = await sendMarketingCampaign({
-        subject, html, filters, expected_count: audience.count,
+        subject, html: renderedHtml, filters, expected_count: audience.count,
       })
       setResult({ ok: true, msg: `Sent to ${r.sent} famil${r.sent === 1 ? 'y' : 'ies'}${r.failed ? ` (${r.failed} failed)` : ''}.` })
       setAudience(null)
@@ -209,7 +233,7 @@ export function AdminMarketing() {
 
             <div>
               <div className="flex items-end justify-between mb-1.5">
-                <label className={`${labelCls} mb-0`}>Body (HTML)</label>
+                <label className={`${labelCls} mb-0`}>Message</label>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -235,10 +259,10 @@ export function AdminMarketing() {
                 onChange={e => setHtml(e.target.value)}
                 className={`${inputCls} font-mono text-[12px]`}
                 rows={14}
-                placeholder="<p>Hi there,</p>..."
+                placeholder="Hi there,&#10;&#10;Just a quick note about…"
               />
               <p className="text-[11px] text-[#1A1A2E]/50 mt-1.5">
-                Plain HTML. A branded wrapper + unsubscribe link are added automatically. Insert photo drops an &lt;img&gt; tag at your cursor.
+                Type normally — blank lines become paragraphs. HTML tags still work for links / photos. A branded wrapper + unsubscribe link are added automatically.
               </p>
             </div>
 
