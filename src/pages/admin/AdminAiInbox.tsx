@@ -55,16 +55,23 @@ export function AdminAiInbox() {
 
   useEffect(() => { load() }, [tab])
 
+  // Tell the sidebar + admin layout to re-fetch counts right now so the
+  // red badge shrinks in the same tick the provider acts, instead of
+  // waiting up to 60s for the next poll. Sara 2026-12-09.
+  function notifyInboxChanged() {
+    try { window.dispatchEvent(new Event('ai-inbox:changed')) } catch {}
+  }
+
   async function handleClaim(id: string) {
     setBusy(id)
-    try { await claimAiInquiry(id); await load() }
+    try { await claimAiInquiry(id); notifyInboxChanged(); await load() }
     catch (e: any) { alert(e?.message ?? 'Failed to claim') }
     finally { setBusy(null) }
   }
 
   async function handleUnclaim(id: string) {
     setBusy(id)
-    try { await unclaimAiInquiry(id); await load() }
+    try { await unclaimAiInquiry(id); notifyInboxChanged(); await load() }
     catch (e: any) { alert(e?.message ?? 'Failed to release') }
     finally { setBusy(null) }
   }
@@ -79,6 +86,7 @@ export function AdminAiInbox() {
     setBusy(id)
     try {
       await sendAiInquirySignupLink(id)
+      notifyInboxChanged()
       await load()
     } catch (e: any) {
       alert(e?.message ?? 'Failed to send sign-up link')
@@ -89,6 +97,7 @@ export function AdminAiInbox() {
     setBusy(id)
     try {
       await resolveAiInquiry(id, resolveNote.trim() || undefined)
+      notifyInboxChanged()
       setResolveNote('')
       setExpanded(null)
       await load()

@@ -264,9 +264,15 @@ export function AdminLayout() {
     // Andrea 2026-09-30 flagged the stale count.
     const onClaimsChanged = () => refresh()
     window.addEventListener('claims:changed', onClaimsChanged)
+    // Same pattern for AI inbox mutations (claim / unclaim / resolve /
+    // send-signup-link). Sara 2026-12-09 — she doesn't want providers
+    // refreshing the page to watch the badge go down.
+    const onAiInboxChanged = () => refresh()
+    window.addEventListener('ai-inbox:changed', onAiInboxChanged)
     return () => {
       clearInterval(interval)
       window.removeEventListener('claims:changed', onClaimsChanged)
+      window.removeEventListener('ai-inbox:changed', onAiInboxChanged)
     }
   }, [user])
 

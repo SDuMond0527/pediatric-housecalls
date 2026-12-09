@@ -76,7 +76,17 @@ export function Sidebar({ broadcastCount }: { broadcastCount: number }) {
     }
     fetchCounts()
     const id = window.setInterval(fetchCounts, 60_000)
-    return () => { cancelled = true; window.clearInterval(id) }
+    // Immediate refresh on claim/unclaim/resolve/send-signup-link so the
+    // red badge updates in the same tick the provider acts, instead of
+    // waiting up to 60s for the next poll. AdminAiInbox dispatches this
+    // after every mutation. Sara 2026-12-09.
+    const onAiInboxChanged = () => fetchCounts()
+    window.addEventListener('ai-inbox:changed', onAiInboxChanged)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+      window.removeEventListener('ai-inbox:changed', onAiInboxChanged)
+    }
   }, [settings.uses_results_module, settings.uses_supply_orders, aiInboxVisible])
   if (!provider) return null
 
