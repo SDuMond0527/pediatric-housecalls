@@ -96,6 +96,12 @@ async function bootstrap(sql: any) {
   try { await sql`CREATE INDEX IF NOT EXISTS ai_inquiries_created_idx ON ai_inquiries(created_at DESC)` } catch {}
   try { await sql`CREATE INDEX IF NOT EXISTS ai_inquiries_child_idx ON ai_inquiries(child_id)` } catch {}
   try { await sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS ai_inbox_on_duty boolean NOT NULL DEFAULT false` } catch {}
+  // Opt-in flag for admin-role staff who want to receive the AI inquiry
+  // fanout even though they don't carry a clinical caseload. Sara + Pam
+  // flip this to true; other admins (e.g. billers) stay false by default.
+  // MDs / PNPs get the fanout unconditionally and ignore this column.
+  // Sara 2026-12-09.
+  try { await sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS ai_inbox_always_notify boolean NOT NULL DEFAULT false` } catch {}
   // Signup-link columns — added 2026-12-09 so providers can text a new
   // parent a magic link to FamilySetup instead of hand-building a chart.
   try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_token text` } catch {}
@@ -143,14 +149,9 @@ function formatTimeDisplay(hhmmss: string | null): string {
 
 const AI_INBOX_VISIT_TYPE = 'AI inbox duty'
 
-// Resolve who's on duty for AI inbox right now in the caller's practice.
-// A provider is on duty iff:
-//   - role IN ('MD','PNP') AND is_active
-//   - a visit_type_availability row exists for 'AI inbox duty' with
-//     is_active = true AND nowLocal is between start_time and end_time
-// Returns the raw provider rows (for the notification fanout) and a
-// second query shape (next earliest start_time) for the parent "next
-// available" display.
+// Resolve who's on duty for AI inbox right now — used ONLY for the
+// parent-facing "N providers on duty now / next available at X" copy.
+// Notification fanout no longer gates on this; see queryNotifyRecipients.
 async function queryOnDutyProviders(sql: any, practiceId: string) {
   const nowStr = nowHHMMSSLocal()
   const onDuty = await sql`
@@ -165,6 +166,24 @@ async function queryOnDutyProviders(sql: any, practiceId: string) {
       AND ${nowStr}::time BETWEEN vta.start_time AND vta.end_time
   `
   return onDuty
+}
+
+// Resolve who gets the new-inquiry fanout. Every active MD / PNP gets it
+// unconditionally (Sara 2026-12-09 — "I'd like all providers to get the
+// notification regardless of whether or not they are showing as on
+// duty"). Admin-role staff opt in per-row via ai_inbox_always_notify —
+// Pam flipped on, Andrea (biller) stays off by default.
+async function queryNotifyRecipients(sql: any, practiceId: string) {
+  return sql`
+    SELECT id, name, email, phone, role
+    FROM providers
+    WHERE practice_id = ${practiceId}::uuid
+      AND is_active = true
+      AND (
+        role IN ('MD','PNP')
+        OR (role = 'admin' AND ai_inbox_always_notify = true)
+      )
+  `
 }
 
 async function queryNextAvailableStart(sql: any, practiceId: string): Promise<string | null> {
@@ -269,15 +288,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       RETURNING id
     `
 
-    // Notification fanout — on-duty MDs / PNPs only. SMS stays PHI-safe
-    // (generic nudge + inbox link, no identifiers) per the standing
-    // rule; email can include the parent's name + the matched child
-    // chart details since Resend has a BAA. Fire and forget — the
-    // parent's response shouldn't block on the mail/SMS vendors.
+    // Notification fanout — every active MD / PNP + opted-in admins
+    // (ai_inbox_always_notify = true). SMS stays PHI-safe (generic nudge
+    // + inbox link, no identifiers) per the standing rule; email can
+    // include the parent's name + the matched child chart details since
+    // Resend has a BAA. Fire and forget — the parent's response
+    // shouldn't block on the mail/SMS vendors.
     ;(async () => {
       try {
-        const onDuty = await queryOnDutyProviders(sql, practiceId)
-        if (onDuty.length === 0) return
+        const recipients = await queryNotifyRecipients(sql, practiceId)
+        if (recipients.length === 0) return
         const [practice] = await sql`SELECT name FROM practices WHERE id = ${practiceId}::uuid LIMIT 1`
         const practiceName = (practice?.name as string) ?? 'Pediatric Housecalls'
         const inboxUrl = `${PORTAL_URL}/admin/ai-inbox`
@@ -293,7 +313,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 <table width="100%" style="max-width:560px;background:#fff;border-radius:16px;border:1px solid #E8E8E4;overflow:hidden;">
 <tr><td style="background:#1A1A2E;padding:24px 28px;">
   <div style="font-size:12px;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">New AI chat inquiry</div>
-  <div style="font-size:18px;font-weight:600;color:#fff;">You're on duty — a parent needs a reply</div>
+  <div style="font-size:18px;font-weight:600;color:#fff;">A parent needs a reply</div>
 </td></tr>
 <tr><td style="padding:24px 28px;font-size:14px;line-height:1.55;">
   <p style="margin:0 0 16px 0;">Hi ${toName || 'provider'},</p>
@@ -305,11 +325,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   <p style="margin:0 0 16px 0;">
     <a href="${inboxUrl}" style="display:inline-block;background:#7F77DD;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:500;">Open the inbox and claim</a>
   </p>
-  <p style="margin:0;font-size:12px;color:#555;">You're receiving this because your Availability shows you on "AI inbox duty" right now. Adjust your hours on the Availability tab anytime.</p>
+  <p style="margin:0;font-size:12px;color:#555;">You're receiving this because your role covers the AI inbox at Pediatric Housecalls.</p>
 </td></tr>
 </table></td></tr></table></body></html>`
 
-        await Promise.all(onDuty.map(async (p: any) => {
+        await Promise.all(recipients.map(async (p: any) => {
           const sends: Promise<unknown>[] = []
           if (p.email) sends.push(sendEmail(p.email, emailSubject, buildHtml(p.name)).catch(e => console.error('[ai-inquiries] provider email failed:', p.email, e?.message)))
           if (p.phone) sends.push(sendSMS(p.phone, smsBody).catch(e => console.error('[ai-inquiries] provider SMS failed:', p.phone, e?.message)))
