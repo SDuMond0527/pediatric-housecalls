@@ -1,16 +1,35 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, Circle } from 'lucide-react'
 import { useFamilyAuth } from '../../contexts/FamilyAuthContext'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { AuthHelpFooter } from '../../components/AuthHelpFooter'
+import { getAiInquirySignupPrefill } from '../../lib/api'
 
 export function FamilySignup() {
   const { signUp } = useFamilyAuth()
   const [form, setForm] = useState({ email: '', phone: '', password: '', confirm: '' })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  // Magic-link entry: an unmatched AI inquiry → provider clicks "Send
+  // sign-up link" → parent lands here with ?inq=TOKEN. Stash the token
+  // so FamilySetup can prefill from it after Cognito signup completes,
+  // and prefill the phone field right now so the parent doesn't retype
+  // what they already gave us on the public AI inquiry form. The token
+  // is harmless to persist — it only resolves to the ai_inquiries row
+  // the parent themselves created.
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('inq')
+    if (!token) return
+    try { sessionStorage.setItem('phc_signup_inquiry_token', token) } catch {}
+    getAiInquirySignupPrefill(token).then(pre => {
+      if (!pre) return
+      setForm(f => ({ ...f, phone: f.phone || String(pre.parent_phone || '') }))
+      try { sessionStorage.setItem('phc_signup_phone', String(pre.parent_phone || '').replace(/\D/g, '').slice(0, 10)) } catch {}
+    })
+  }, [])
 
   function set(k: string, v: string) { setForm(f => ({ ...f, [k]: v })) }
 

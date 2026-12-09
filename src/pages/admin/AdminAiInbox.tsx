@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Inbox, User, Phone, Calendar, ExternalLink, Check, RefreshCw, AlertCircle } from 'lucide-react'
-import { getAiInquiries, claimAiInquiry, unclaimAiInquiry, resolveAiInquiry, type AiInquiry } from '../../lib/api'
+import { Inbox, User, Phone, Calendar, ExternalLink, Check, RefreshCw, AlertCircle, Send } from 'lucide-react'
+import { getAiInquiries, claimAiInquiry, unclaimAiInquiry, resolveAiInquiry, sendAiInquirySignupLink, type AiInquiry } from '../../lib/api'
 import { Button } from '../../components/ui/Button'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -67,6 +67,22 @@ export function AdminAiInbox() {
     try { await unclaimAiInquiry(id); await load() }
     catch (e: any) { alert(e?.message ?? 'Failed to release') }
     finally { setBusy(null) }
+  }
+
+  async function handleSendSignupLink(id: string, parentPhone: string) {
+    const ok = window.confirm(
+      `Text a secure sign-up link to ${formatPhone(parentPhone)}?\n\n` +
+      `They'll fill out the full intake themselves (address, allergies, meds, insurance, etc.). ` +
+      `When they finish, this inquiry automatically links to their new chart.`
+    )
+    if (!ok) return
+    setBusy(id)
+    try {
+      await sendAiInquirySignupLink(id)
+      await load()
+    } catch (e: any) {
+      alert(e?.message ?? 'Failed to send sign-up link')
+    } finally { setBusy(null) }
   }
 
   async function handleResolve(id: string) {
@@ -252,7 +268,7 @@ export function AdminAiInbox() {
 
                   {!r.resolved_at && (
                     <div className="space-y-2">
-                      <div className="flex gap-2 flex-wrap">
+                      <div className="flex gap-2 flex-wrap items-center">
                         {!r.claimed_at && (
                           <Button size="sm" variant="teal" loading={busy === r.id} onClick={() => handleClaim(r.id)}>
                             Claim this one
@@ -266,6 +282,24 @@ export function AdminAiInbox() {
                         {claimedBySomeoneElse && (
                           <span className="text-[12px] text-[#555] italic py-1.5">
                             {r.claimed_by_name} is working on this one.
+                          </span>
+                        )}
+                        {/* Unmatched → offer to text the parent a magic
+                            link to FamilySetup. Hidden once the inquiry
+                            matches (nothing to invite anyone to). */}
+                        {r.match_status === 'unmatched' && (isMine || !r.claimed_at) && (
+                          <Button size="sm" variant="secondary" loading={busy === r.id} onClick={() => handleSendSignupLink(r.id, r.parent_phone)}>
+                            <Send size={13} /> {r.signup_link_sent_at ? 'Resend sign-up link' : 'Text sign-up link'}
+                          </Button>
+                        )}
+                        {r.signup_link_sent_at && !r.signup_completed_at && (
+                          <span className="text-[11px] font-medium text-[#3C3489] bg-[#EEEDFE] px-2 py-1 rounded-full">
+                            Sign-up link sent {formatDate(r.signup_link_sent_at)}
+                          </span>
+                        )}
+                        {r.signup_completed_at && (
+                          <span className="text-[11px] font-medium text-[#085041] bg-[#E1F5EE] px-2 py-1 rounded-full">
+                            Parent completed sign-up
                           </span>
                         )}
                       </div>

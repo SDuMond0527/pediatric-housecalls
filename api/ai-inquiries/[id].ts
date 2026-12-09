@@ -1,12 +1,45 @@
-// AI inquiry actions — claim and resolve.
+// AI inquiry actions — claim, resolve, and send signup link.
 // PATCH /api/ai-inquiries/[id]
-//   body: { action: 'claim' | 'unclaim' | 'resolve', resolution_note? }
+//   body: { action: 'claim' | 'unclaim' | 'resolve' | 'send_signup_link',
+//           resolution_note? }
 //
 // Visibility rule mirrors the list endpoint: MD / PNP / admin only.
+// send_signup_link texts the parent a magic URL to /family/signup?inq=TOKEN
+// so a brand-new parent can complete the full intake themselves instead of
+// the provider typing a skeleton chart. Parent clicks link → signs up →
+// FamilySetup prefills from the token → on save the server links the
+// completed child record back to this inquiry.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { neon } from '@neondatabase/serverless'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { randomBytes } from 'crypto'
+
+const TWILIO_SID        = process.env.TWILIO_ACCOUNT_SID || ''
+const TWILIO_API_KEY    = process.env.TWILIO_API_KEY_SID || ''
+const TWILIO_API_SECRET = process.env.TWILIO_API_KEY_SECRET || ''
+const TWILIO_FROM       = process.env.TWILIO_FROM_NUMBER || ''
+
+async function sendSMS(to: string, body: string) {
+  if (!TWILIO_SID || !TWILIO_API_KEY || !to) return
+  const formData = new URLSearchParams({ From: TWILIO_FROM, To: to, Body: body })
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_SID}/Messages.json`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${TWILIO_API_KEY}:${TWILIO_API_SECRET}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: formData,
+  })
+  if (!res.ok) throw new Error(`sms failed: ${await res.text()}`)
+}
+
+// Keep SMS body generic — no PHI per feedback_no_phi_in_sms.md. The URL
+// itself only carries an opaque token; patient info only materializes
+// after the parent lands on the authenticated signup flow.
+function buildSignupSmsBody(practiceName: string, url: string): string {
+  return `${practiceName}: a provider just sent you a secure link to finish signing up. Open: ${url}\n\nLink expires in 7 days.`
+}
 
 async function verifyToken(authHeader: string | undefined): Promise<string> {
   if (!authHeader?.startsWith('Bearer ')) throw new Error('Missing token')
@@ -27,6 +60,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   catch { return res.status(401).json({ error: 'Unauthorized' }) }
 
   const sql = neon(process.env.DATABASE_URL!)
+  // Schema self-heal — add signup-link columns if they don't exist yet so
+  // this endpoint can run before any explicit migration is applied.
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_token text` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_token_expires_at timestamptz` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_link_sent_at timestamptz` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_completed_at timestamptz` } catch {}
+  try { await sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_inquiries_signup_token_idx ON ai_inquiries(signup_token) WHERE signup_token IS NOT NULL` } catch {}
+
   const [provider] = await sql`SELECT id, practice_id, role, name FROM providers WHERE cognito_sub = ${sub} LIMIT 1`
   if (!provider) return res.status(403).json({ error: 'Provider not found' })
 
@@ -105,6 +146,49 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       WHERE id = ${inquiryId}::uuid AND practice_id = ${provider.practice_id}::uuid
       RETURNING *
     `
+    return res.status(200).json(row)
+  }
+
+  if (action === 'send_signup_link') {
+    // Load the phone + practice name we need to text + build the SMS body.
+    const [full] = await sql`
+      SELECT ai.parent_phone, ai.signup_token, ai.signup_token_expires_at,
+             p.name AS practice_name
+      FROM ai_inquiries ai
+      JOIN practices p ON p.id = ai.practice_id
+      WHERE ai.id = ${inquiryId}::uuid AND ai.practice_id = ${provider.practice_id}::uuid
+      LIMIT 1`
+    if (!full) return res.status(404).json({ error: 'Inquiry not found' })
+    const phone = String(full.parent_phone ?? '').trim()
+    if (!phone) return res.status(422).json({ error: 'No parent phone on this inquiry — cannot text.' })
+
+    // Reuse an existing non-expired token when present so a re-send doesn't
+    // invalidate a link the parent might have open on another device.
+    const now = Date.now()
+    const existingExpiry = full.signup_token_expires_at ? new Date(full.signup_token_expires_at as string).getTime() : 0
+    const existingToken = String(full.signup_token ?? '')
+    const token = (existingToken && existingExpiry > now) ? existingToken : randomBytes(24).toString('hex')
+    const expiresAt = new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString()
+
+    // Host comes from the request so this works in preview + prod without
+    // a hardcoded domain. HTTPS is always safe here (Vercel terminates TLS).
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'phc-team.com'
+    const url = `https://${host}/family/signup?inq=${token}`
+
+    try {
+      await sendSMS(phone, buildSignupSmsBody(String(full.practice_name ?? 'Your practice'), url))
+    } catch (e: any) {
+      return res.status(502).json({ error: `Could not send text: ${e?.message ?? 'unknown error'}` })
+    }
+
+    const [row] = await sql`
+      UPDATE ai_inquiries
+      SET signup_token = ${token},
+          signup_token_expires_at = ${expiresAt}::timestamptz,
+          signup_link_sent_at = NOW(),
+          updated_at = NOW()
+      WHERE id = ${inquiryId}::uuid AND practice_id = ${provider.practice_id}::uuid
+      RETURNING *`
     return res.status(200).json(row)
   }
 

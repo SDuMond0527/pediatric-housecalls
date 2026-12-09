@@ -959,6 +959,8 @@ export interface AiInquiry {
   matched_first_name: string | null
   matched_last_name: string | null
   matched_chart_number: string | null
+  signup_link_sent_at: string | null
+  signup_completed_at: string | null
 }
 
 export interface AiOnDutyStatus {
@@ -992,6 +994,40 @@ export const unclaimAiInquiry = (id: string) =>
 
 export const resolveAiInquiry = (id: string, resolution_note?: string) =>
   apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'resolve', resolution_note }) })
+
+// Texts the parent a magic link to /family/signup?inq=TOKEN so a brand-new
+// family can complete FamilySetup themselves — no skeleton chart from the
+// provider side. Returns the updated inquiry with signup_link_sent_at set.
+export const sendAiInquirySignupLink = (id: string) =>
+  apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'send_signup_link' }) })
+
+// Public (no-auth) helpers used by the family-signup magic-link flow.
+// The token itself is the credential — both calls resolve to a single
+// ai_inquiries row keyed on signup_token.
+export interface AiInquirySignupPrefill {
+  parent_name: string
+  parent_phone: string
+  child_first_name: string
+  child_last_name: string
+  child_dob: string
+  practice_name: string
+}
+export async function getAiInquirySignupPrefill(token: string): Promise<AiInquirySignupPrefill | null> {
+  try {
+    const r = await fetch(`/api/public/ai-inquiry-prefill?token=${encodeURIComponent(token)}`)
+    if (!r.ok) return null
+    return (await r.json()) as AiInquirySignupPrefill
+  } catch { return null }
+}
+export async function linkAiInquiryToChild(token: string, childId: string): Promise<void> {
+  try {
+    await fetch('/api/public/ai-inquiry-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, child_id: childId }),
+    })
+  } catch { /* non-fatal — provider can still see the inquiry in Open */ }
+}
 
 // ── HL7 dry-run (for LabCorp integration go-live validation) ───
 export interface Hl7DryRunResponse {

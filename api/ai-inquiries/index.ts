@@ -96,6 +96,13 @@ async function bootstrap(sql: any) {
   try { await sql`CREATE INDEX IF NOT EXISTS ai_inquiries_created_idx ON ai_inquiries(created_at DESC)` } catch {}
   try { await sql`CREATE INDEX IF NOT EXISTS ai_inquiries_child_idx ON ai_inquiries(child_id)` } catch {}
   try { await sql`ALTER TABLE providers ADD COLUMN IF NOT EXISTS ai_inbox_on_duty boolean NOT NULL DEFAULT false` } catch {}
+  // Signup-link columns — added 2026-12-09 so providers can text a new
+  // parent a magic link to FamilySetup instead of hand-building a chart.
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_token text` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_token_expires_at timestamptz` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_link_sent_at timestamptz` } catch {}
+  try { await sql`ALTER TABLE ai_inquiries ADD COLUMN IF NOT EXISTS signup_completed_at timestamptz` } catch {}
+  try { await sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_inquiries_signup_token_idx ON ai_inquiries(signup_token) WHERE signup_token IS NOT NULL` } catch {}
 }
 
 function normalizePhone(raw: string): string {
@@ -377,6 +384,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
              ai.child_id, ai.match_status,
              ai.claimed_at, ai.claimed_by_provider_id, ai.claimed_by_name,
              ai.resolved_at, ai.resolved_by_name, ai.resolution_note,
+             ai.signup_link_sent_at, ai.signup_completed_at,
              ai.created_at,
              c.first_name AS matched_first_name, c.last_name AS matched_last_name,
              c.chart_number AS matched_chart_number

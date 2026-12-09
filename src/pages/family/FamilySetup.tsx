@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus } from 'lucide-react'
-import { updateMyFamily, createChild, lookupChild, familyUploadInsuranceCard, familySearchPharmacies, getPracticeZones } from '../../lib/api'
+import { updateMyFamily, createChild, lookupChild, familyUploadInsuranceCard, familySearchPharmacies, getPracticeZones, getAiInquirySignupPrefill, linkAiInquiryToChild } from '../../lib/api'
 import { useFamilyAuth } from '../../contexts/FamilyAuthContext'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
@@ -80,6 +80,31 @@ export function FamilySetup() {
         setServedStates(codes)
       })
       .catch(() => { /* fail-safe: server-side gate catches it */ })
+  }, [])
+
+  // Magic-link arrival: if the parent came in via the AI inquiry signup
+  // link, prefill what they already typed (parent name, phone, child
+  // first+last+DOB) so they don't retype it on this page. Token lives
+  // in sessionStorage because FamilySignup stashed it before Cognito
+  // redirected us here. Non-fatal if the token is expired/stale — the
+  // form just shows blank and the parent fills it in normally.
+  useEffect(() => {
+    let token = ''
+    try { token = sessionStorage.getItem('phc_signup_inquiry_token') || '' } catch {}
+    if (!token) return
+    getAiInquirySignupPrefill(token).then(pre => {
+      if (!pre) return
+      setDisplayName(prev => prev || String(pre.parent_name || ''))
+      setPhone(prev => prev || String(pre.parent_phone || '').replace(/\D/g, '').slice(0, 10))
+      setChildren(prev => {
+        if (prev.length === 0) return prev
+        const dobIso = pre.child_dob ? String(pre.child_dob).split('T')[0] : ''
+        const first = { ...prev[0], first_name: prev[0].first_name || String(pre.child_first_name || ''),
+                        last_name: prev[0].last_name || String(pre.child_last_name || ''),
+                        date_of_birth: prev[0].date_of_birth || dobIso }
+        return [first, ...prev.slice(1)]
+      })
+    })
   }, [])
 
   function stateFullName(code: string): string {
@@ -182,16 +207,31 @@ export function FamilySetup() {
       return
     }
 
+    let firstChildId: string | null = null
     try {
       const parent = { phone: digits, email: user!.email ?? null, address: addressLine1.trim(), city: city.trim(), state, zip }
       for (const child of children) {
-        await createChild(buildChildCreatePayload(child, parent))
+        const created = await createChild(buildChildCreatePayload(child, parent))
+        if (firstChildId == null && created?.id) firstChildId = String(created.id)
       }
     } catch (e: any) {
       setError('Child save failed: ' + (e?.message || String(e)))
       setSaving(false)
       return
     }
+
+    // If this signup came in via an AI inquiry magic link, close the
+    // loop: tell the server to attach the completed child to the
+    // originating inquiry so it flips from Unmatched → Matched in the
+    // provider's inbox. Non-fatal — if the link call errors the
+    // inquiry stays unmatched and the provider can re-link manually.
+    try {
+      const token = sessionStorage.getItem('phc_signup_inquiry_token') || ''
+      if (token && firstChildId) {
+        await linkAiInquiryToChild(token, firstChildId)
+      }
+      sessionStorage.removeItem('phc_signup_inquiry_token')
+    } catch { /* non-fatal */ }
 
     try {
       await refreshFamily()
