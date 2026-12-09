@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Loader2, Shield, ClipboardPaste, UserCheck, Clock } from 'lucide-react'
+import { Check, Loader2, Shield, ClipboardPaste, UserCheck, Clock, DollarSign } from 'lucide-react'
 import { submitAiInquiry, getAiOnDutyStatus, type AiOnDutyStatus } from '../../lib/api'
 import { PRACTICE_NAME } from '../../lib/practice'
 
@@ -186,6 +186,21 @@ export function AiInquiry() {
           <div className="text-[13px] text-[#085041] leading-snug">
             <span className="font-semibold">This link is HIPAA-compliant.</span> Your submission is encrypted in transit
             and only visible to our clinical team — the same secure infrastructure as our patient portal.
+          </div>
+        </div>
+
+        {/* Text-visit fee disclaimer — sets the parent's expectation
+            before they submit. Clinical replies become a billable Text
+            visit; logistics / scheduling questions are free. Sara
+            2026-12-09. Keep this ABOVE the on-duty banner so it's the
+            first thing a new parent sees after HIPAA. */}
+        <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-xl p-4 mb-4 flex items-start gap-3">
+          <DollarSign size={18} className="text-[#92400E] flex-shrink-0 mt-0.5" />
+          <div className="text-[13px] text-[#78350F] leading-snug">
+            <span className="font-semibold">Heads up — $50 Text visit fee.</span>{' '}
+            If a provider responds with medical advice, triage, or a treatment recommendation,
+            this becomes a billable Text visit at $50 (self-pay). Existing families are charged on the card on file;
+            new families will be invoiced. Scheduling or administrative questions are not charged.
           </div>
         </div>
 

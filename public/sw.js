@@ -1,4 +1,4 @@
-// Service worker — deliberate passthrough. Version: 2026-12-08-agent-rx-opens-dosespot
+// Service worker — deliberate passthrough. Version: 2026-12-09-ai-inquiry-fee-disclosure
 //
 // Prior versions of this file cached fetched responses in a fixed cache named
 // 'phc-v1' and served them as fallback on network failure. Because the cache
