@@ -18,6 +18,7 @@ type NavItem = {
   eraBadge?: boolean
   eligibilityFailBadge?: boolean
   supplyBadge?: boolean
+  aiInboxBadge?: boolean
   flag?: keyof PracticeSettings
 }
 
@@ -32,6 +33,7 @@ const NAV: NavItem[] = [
   { to: '/admin/referrals',  icon: Inbox,         label: 'Referral inbox', flag: 'uses_booking_requests' },
   { to: '/admin/agencies',   icon: Building2,     label: 'Referral partners', flag: 'uses_referral_partners' },
   { to: '/admin/broadcasts', icon: Radio,         label: 'Broadcasts',     flag: 'uses_broadcasts' },
+  { to: '/admin/ai-inbox',   icon: Inbox,         label: 'AI inbox', aiInboxBadge: true },
   { to: '/admin/marketing',  icon: Megaphone,     label: 'Marketing' },
   { to: '/admin/claims',      icon: Receipt,       label: 'Claims', eraBadge: true, flag: 'accepts_insurance' },
   { to: '/admin/eligibility-fails', icon: ShieldCheck, label: 'Eligibility fails', eligibilityFailBadge: true, flag: 'accepts_insurance' },
@@ -55,7 +57,7 @@ const NAV: NavItem[] = [
   { to: '/admin/audit-log',     icon: ShieldCheck,   label: 'Audit Log', flag: 'accepts_insurance' },
 ]
 
-function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eligibilityFailCount, supplyPendingCount, onNav }: { provider: any; signOut: () => void; eraCount: number; pendingWriteOffCount: number; eligibilityFailCount: number; supplyPendingCount: number; onNav?: () => void }) {
+function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eligibilityFailCount, supplyPendingCount, aiInboxCount, onNav }: { provider: any; signOut: () => void; eraCount: number; pendingWriteOffCount: number; eligibilityFailCount: number; supplyPendingCount: number; aiInboxCount: number; onNav?: () => void }) {
   const navigate = useNavigate()
   const { settings } = useSettings()
   const soloPractice = (provider?.practice_provider_count ?? 2) <= 1
@@ -91,7 +93,7 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
       </div>
 
       <nav className="flex-1 py-3 space-y-0.5 overflow-y-auto">
-        {visibleNav.map(({ to, icon: Icon, label, eraBadge, eligibilityFailBadge, supplyBadge }) => (
+        {visibleNav.map(({ to, icon: Icon, label, eraBadge, eligibilityFailBadge, supplyBadge, aiInboxBadge }) => (
           <NavLink key={to} to={to} onClick={onNav}
             className={({ isActive }) =>
               `flex items-center gap-2.5 px-5 py-2.5 text-[13px] font-medium transition-all border-l-3 border-transparent
@@ -112,6 +114,11 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
             {supplyBadge && supplyPendingCount > 0 && (
               <span className="ml-auto bg-[#DC2626] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded-full">
                 {supplyPendingCount}
+              </span>
+            )}
+            {aiInboxBadge && aiInboxCount > 0 && (
+              <span className="ml-auto bg-[#DC2626] text-white text-[10px] font-semibold px-1.5 py-0.5 rounded-full">
+                {aiInboxCount}
               </span>
             )}
           </NavLink>
@@ -223,6 +230,7 @@ export function AdminLayout() {
   const [pendingWriteOffCount, setPendingWriteOffCount] = useState(0)
   const [eligibilityFailCount, setEligibilityFailCount] = useState(0)
   const [supplyPendingCount, setSupplyPendingCount] = useState(0)
+  const [aiInboxCount, setAiInboxCount] = useState(0)
 
   useEffect(() => {
     if (loading) return
@@ -244,7 +252,10 @@ export function AdminLayout() {
       getEraCount().then(d => setEraCount(d?.count ?? 0)).catch(() => {})
       getPendingWriteOffCount().then(d => setPendingWriteOffCount(d?.count ?? 0)).catch(() => {})
       getEligibilityFailCount().then(d => setEligibilityFailCount(d?.count ?? 0)).catch(() => {})
-      getResultsCounts().then(d => setSupplyPendingCount(d?.supply_requests_pending ?? 0)).catch(() => {})
+      getResultsCounts().then(d => {
+        setSupplyPendingCount(d?.supply_requests_pending ?? 0)
+        setAiInboxCount(d?.ai_inbox_open ?? 0)
+      }).catch(() => {})
     }
     refresh()
     const interval = setInterval(refresh, 60000)
@@ -269,7 +280,7 @@ export function AdminLayout() {
     <div className="min-h-screen bg-[#FAFAF8]">
       {/* Desktop sidebar */}
       <div className="hidden md:fixed md:left-0 md:top-0 md:block md:z-40">
-        <SidebarContent provider={provider} signOut={signOut} eraCount={eraCount} pendingWriteOffCount={pendingWriteOffCount} eligibilityFailCount={eligibilityFailCount} supplyPendingCount={supplyPendingCount}/>
+        <SidebarContent provider={provider} signOut={signOut} eraCount={eraCount} pendingWriteOffCount={pendingWriteOffCount} eligibilityFailCount={eligibilityFailCount} supplyPendingCount={supplyPendingCount} aiInboxCount={aiInboxCount}/>
       </div>
 
       {/* Mobile overlay sidebar */}
@@ -277,7 +288,7 @@ export function AdminLayout() {
         <div className="md:hidden fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/40" onClick={() => setSidebarOpen(false)} />
           <div className="relative">
-            <SidebarContent provider={provider} signOut={signOut} eraCount={eraCount} pendingWriteOffCount={pendingWriteOffCount} eligibilityFailCount={eligibilityFailCount} supplyPendingCount={supplyPendingCount} onNav={() => setSidebarOpen(false)} />
+            <SidebarContent provider={provider} signOut={signOut} eraCount={eraCount} pendingWriteOffCount={pendingWriteOffCount} eligibilityFailCount={eligibilityFailCount} supplyPendingCount={supplyPendingCount} aiInboxCount={aiInboxCount} onNav={() => setSidebarOpen(false)} />
           </div>
         </div>
       )}
