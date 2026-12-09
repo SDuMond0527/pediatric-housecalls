@@ -1,4 +1,4 @@
-// Service worker — deliberate passthrough. Version: 2026-12-09-ai-inbox-live-badge
+// Service worker — deliberate passthrough. Version: 2026-12-09-ai-inbox-non-admin-access
 //
 // Prior versions of this file cached fetched responses in a fixed cache named
 // 'phc-v1' and served them as fallback on network failure. Because the cache

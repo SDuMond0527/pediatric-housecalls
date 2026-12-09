@@ -1,4 +1,4 @@
-import { Outlet, useNavigate, NavLink } from 'react-router-dom'
+import { Outlet, useNavigate, NavLink, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { CalendarDays, Radio, Users, Settings, LogOut, Clock, BarChart2, FileBarChart, Receipt, Building2, Stethoscope, CalendarClock, Menu, X, ShieldCheck, FileText, BookOpen, DollarSign, Ban, Library, GraduationCap, CreditCard, Megaphone, Inbox, Gem, Sliders, Bot, Link as LinkIcon, PhoneCall, FlaskConical, Sparkles, Package } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
@@ -225,6 +225,7 @@ function greetingNameFor(provider: any): string {
 export function AdminLayout() {
   const { user, provider, loading, signOut } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [eraCount, setEraCount] = useState(0)
   const [pendingWriteOffCount, setPendingWriteOffCount] = useState(0)
@@ -241,10 +242,20 @@ export function AdminLayout() {
     // provider onto an admin route. Bounce them to the provider
     // homepage instead of silently rendering admin-only data.
     // Sara 2026-12-08 — Dr. Daly reported seeing admin stuff on login.
-    if (provider && !(provider as any).is_admin && !(provider as any).is_super_admin) {
+    //
+    // Exception: a few /admin/* routes are intentionally open to every
+    // role on the inbox allowlist (MDs/PNPs/admins), not just admins.
+    // The AI inbox is one — it's a clinical triage surface that happens
+    // to live under /admin/ for layout reuse, and non-admin clinicians
+    // MUST be able to reach it or they can never respond to a parent's
+    // inquiry. Sara 2026-12-09 — regression from the admin gate.
+    const NON_ADMIN_ALLOWED = ['/admin/ai-inbox']
+    const path = location.pathname
+    const isNonAdminAllowed = NON_ADMIN_ALLOWED.some(p => path === p || path.startsWith(p + '/'))
+    if (provider && !(provider as any).is_admin && !(provider as any).is_super_admin && !isNonAdminAllowed) {
       navigate('/today', { replace: true })
     }
-  }, [user, provider, loading])
+  }, [user, provider, loading, location.pathname])
 
   useEffect(() => {
     if (!user) return
