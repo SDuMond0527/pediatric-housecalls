@@ -61,11 +61,18 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
   const navigate = useNavigate()
   const { settings } = useSettings()
   const soloPractice = (provider?.practice_provider_count ?? 2) <= 1
+  // Non-admin clinicians (MDs / PNPs) can land here via the AI inbox
+  // route allowlist. They should ONLY see the handful of items they're
+  // authorized for — not the full admin menu. Sara 2026-12-09.
+  const isActualAdmin = !!(provider?.is_admin || provider?.is_super_admin)
+  const NON_ADMIN_VISIBLE = new Set(['/admin/ai-inbox'])
   const visibleNav = NAV.filter(item => !item.flag || settings[item.flag]).filter(item => {
     // Hide the admin Availability nav for solo practices — redundant
     // with the provider's own /availability page since there's only
     // one provider to pick from anyway. Sara 2026-11-15.
     if (item.to === '/admin/availability' && soloPractice) return false
+    // Non-admins: hide everything except the explicit allowlist.
+    if (!isActualAdmin && !NON_ADMIN_VISIBLE.has(item.to)) return false
     return true
   })
   return (
@@ -73,7 +80,7 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
       <div className="px-5 py-5 border-b border-white/8 flex items-center justify-between">
         <div>
           <div className="font-display text-base font-medium text-white leading-snug">{provider?.practice_name || PRACTICE_NAME}</div>
-          <div className="text-[11px] text-white/40 mt-0.5">Admin portal</div>
+          <div className="text-[11px] text-white/40 mt-0.5">{isActualAdmin ? 'Admin portal' : 'Provider portal'}</div>
         </div>
         {onNav && (
           <button onClick={onNav} className="text-white/40 hover:text-white md:hidden">
@@ -184,7 +191,10 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
       </nav>
 
       <div className="px-5 py-4 border-t border-white/8">
-        {provider?.is_admin && provider?.role !== 'admin' && (
+        {/* Shortcut back to the clinician home screen — shown for any
+            provider who is ALSO a clinician (admin+MD like Sara, plus
+            non-admin MDs/PNPs who landed here via the AI inbox). */}
+        {(provider?.role === 'MD' || provider?.role === 'PNP') && (
           <button onClick={() => { navigate('/today'); onNav?.() }}
             className="w-full flex items-center justify-center gap-2 text-[12px] text-[#1D9E75]/80 hover:text-[#1D9E75] py-1.5 rounded-lg border border-[#1D9E75]/20 hover:bg-[#1D9E75]/10 transition-all mb-2">
             <CalendarDays size={13} /> My provider schedule
