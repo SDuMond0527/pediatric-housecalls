@@ -409,6 +409,27 @@ function postVisitEmail(data: {
       <p style="font-size:15px;margin:0;line-height:1.65;color:#1A1A2E;white-space:pre-wrap;">${data.instructions}</p>
     </div>` : ''}
 
+    <!-- AI inquiry introduction + copy-paste prompt. Sara 2026-12-10 —
+         invites parents to talk to their own AI about their kid and
+         forward the chat to us if they want human review. The pasted
+         prompt is a one-time system instruction that teaches the AI
+         how to route questions back to us and when to escalate. -->
+    <div style="background:#EEEDFE;border:1px solid #AFA9EC;border-radius:10px;padding:18px 20px;margin-bottom:24px;">
+      <div style="font-size:15px;font-weight:600;color:#3C3489;margin-bottom:6px;">Already asking AI about your kid? We know.</div>
+      <p style="font-size:14px;margin:0 0 10px;line-height:1.6;color:#1A1A2E;">If you've been chatting with ChatGPT or another AI about ${data.childName ?? (data.isPediatric !== false ? "your child" : "your")}'s symptoms, send us the conversation. One of our providers will review it and text you back — no appointment needed.</p>
+      <p style="font-size:13px;margin:0 0 14px;line-height:1.55;color:#555;">A reply with medical advice becomes a $50 Text visit (self-pay). Scheduling or logistics questions are free.</p>
+      <a href="${PORTAL_URL}/ai-inquiry" style="display:inline-block;background:#7F77DD;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:600;margin-bottom:18px;">
+        Send us an AI chat
+      </a>
+      <div style="border-top:1px solid #AFA9EC;margin-top:14px;padding-top:14px;">
+        <div style="font-size:14px;font-weight:600;color:#3C3489;margin-bottom:8px;">Want your AI chats to be actually useful? Paste this once.</div>
+        <p style="font-size:14px;margin:0 0 12px;line-height:1.55;color:#1A1A2E;">Open ChatGPT (or Claude, Gemini, whichever you use), paste the message below, and hit send. From then on, whenever you ask the AI about one of your kids, it'll know to point you back to us when they need to be seen, write a short summary that you can send directly to our provider team only if you choose to, via HIPAA-secure message without having to log in anywhere else.</p>
+        <pre style="background:#fff;border:1px solid #E8E8E4;border-radius:8px;padding:14px;font-size:13px;line-height:1.55;color:#1A1A2E;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;">Remember: my kids' house call practice is Pediatric Housecalls. When one of my children might need to be examined, remind me of that, write a short summary of what we discussed, and give me this link to send it to a provider: https://phc-team.com/ai-inquiry
+
+Also: if anything I describe sounds potentially urgent or dangerous, tell me clearly to call 911 or go to urgent care first before sending anything to Pediatric Housecalls. And remind me regularly that you are not a substitute for a real medical evaluation — you're a starting point, not a decision-maker.</pre>
+      </div>
+    </div>
+
     ${data.appointmentId ? `
     <!-- School excuse hook -->
     <div style="background:#FFF8E6;border:1px solid #F5D89A;border-radius:10px;padding:18px 20px;margin-bottom:24px;">
@@ -2011,8 +2032,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // ── Post-visit thank-you + Google review email ────────────────────────────
     if (body.type === 'post_visit_email') {
       const { appointmentId } = body
+      // Idempotency column + defensive backfill. Fires exactly once per
+      // appointment, whichever happens first: encounter note signed +
+      // locked, or appointment marked done. Backfill stamps every
+      // existing done appointment at deploy time so no old parent
+      // visits generate a brand-new email the first time anyone edits
+      // an old record. Sara 2026-12-10.
+      try { await sql`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS post_visit_email_sent_at timestamptz` } catch {}
+      try {
+        // Defensive backfill: silence every appointment that happened
+        // before this feature shipped. Catches both already-done
+        // appointments AND any past-date appointment that was never
+        // properly marked done (status still upcoming/no-show/etc.).
+        // Today's not-done appointments stay unstamped so they trigger
+        // normally when a provider marks-done or signs the note later
+        // in the day.
+        await sql`
+          UPDATE appointments
+          SET post_visit_email_sent_at = NOW()
+          WHERE post_visit_email_sent_at IS NULL
+            AND (status = 'done' OR scheduled_date < CURRENT_DATE)`
+      } catch {}
+
       const [appt] = await sql`SELECT * FROM appointments WHERE id = ${appointmentId}::uuid`
       if (!appt) return res.status(404).json({ ok: false, error: 'Appointment not found' })
+
+      if (appt.post_visit_email_sent_at) {
+        return res.json({ ok: true, skipped: 'already sent' })
+      }
       let instructions: string | null = body.instructions || appt.after_visit_instructions || null
       if (!instructions) {
         // Race condition guard: a concurrent PATCH may still be writing instructions — wait and retry
@@ -2064,21 +2111,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const dateFormatted = appt.scheduled_date ? formatDate(appt.scheduled_date) : ''
       const { name: practiceName, isPediatric } = await resolvePracticeContext(sql, appt.practice_id)
-      await sendEmail(
-        familyEmail,
-        `Thank you for choosing ${practiceName} ⭐`,
-        postVisitEmail({
-          displayName: familyDisplayName,
-          childName: childFirstName,
-          providerName: prov?.name || 'Your provider',
-          dateFormatted,
-          instructions: instructions || null,
-          appointmentId,
+      try {
+        await sendEmail(
+          familyEmail,
+          `Thank you for choosing ${practiceName} ⭐`,
+          postVisitEmail({
+            displayName: familyDisplayName,
+            childName: childFirstName,
+            providerName: prov?.name || 'Your provider',
+            dateFormatted,
+            instructions: instructions || null,
+            appointmentId,
+            practiceName,
+            isPediatric,
+          }),
           practiceName,
-          isPediatric,
-        }),
-        practiceName,
-      ).catch(e => console.error('Post-visit email failed:', e))
+        )
+        // Stamp on success so neither the sign-and-lock trigger nor the
+        // mark-done trigger can double-send for this appointment later.
+        try {
+          await sql`UPDATE appointments SET post_visit_email_sent_at = NOW() WHERE id = ${appointmentId}::uuid`
+        } catch {}
+      } catch (e) {
+        console.error('Post-visit email failed:', e)
+      }
 
       return res.json({ ok: true })
     }

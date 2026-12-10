@@ -1101,6 +1101,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         catch (err: any) { console.error('[claim] Auto-generation failed:', err?.message) }
       }
 
+      // First sign-and-lock of a note fires the post-visit "thank you +
+      // Google review + AI inquiry invite" email to the parent. The
+      // notifications handler is idempotent on appointments.post_visit_
+      // email_sent_at, so unlock + re-sign never double-sends and
+      // marking the appointment done later never sends a second copy.
+      // Fire-and-forget — the sign operation should not fail if the
+      // email vendor hiccups. Sara 2026-12-10.
+      if (signing && row?.appointment_id) {
+        try {
+          const protocol = String(req.headers['x-forwarded-proto'] ?? 'https')
+          const host = String(req.headers.host ?? process.env.VERCEL_URL ?? '')
+          if (host) {
+            fetch(`${protocol}://${host}/api/notifications`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': String(req.headers.authorization ?? ''),
+              },
+              body: JSON.stringify({ type: 'post_visit_email', appointmentId: row.appointment_id }),
+            }).catch(e => console.error('[post-visit-email on sign] fetch failed:', e?.message))
+          }
+        } catch (err: any) {
+          console.error('[post-visit-email on sign] threw:', err?.message)
+        }
+      }
+
       // _clear support — let providers wipe SOAP sections they mistyped.
       // See feedback_extract_shared_code_first_try.md.
       const requestedClears = (req.body as any)?._clear
