@@ -56,6 +56,7 @@ function localDateStr(offsetDays: number, tz = 'America/New_York'): string {
   return dt.toISOString().slice(0, 10)
 }
 
+
 function labelForOffset(offset: number, dateStr: string): string {
   if (offset === 0) return 'Today'
   if (offset === 1) return 'Tomorrow'
@@ -176,8 +177,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }))
   const dateList = days.map(d => d.date)
 
-  // Load everything we need in parallel across all providers: visit-type
-  // windows, appointments, and schedule_blocks.
+  // Load everything we need in parallel across all providers. The
+  // Availability calendar's semantics (Sara 2026-12-10):
+  //   Working = availability_overrides row with is_available=true
+  //   Off     = availability_overrides row with is_available=false
+  //   Not set = no row → treated as OFF
+  // The `availability` weekly table is only a template on the editor,
+  // not an authoritative "this provider works Mon-Thu" source. We do
+  // not fall back to it here.
   const providerIds = providers.map((p: any) => p.id)
   const [vtaRows, apptRows, blockRows, overrideRows] = await Promise.all([
     sql`SELECT provider_id, start_time::text AS start_time, end_time::text AS end_time, is_active
@@ -205,9 +212,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           AND date = ANY(${dateList}::date[])`,
   ])
 
-  // Group loaded rows by provider for O(1) access per provider during
-  // slot computation.
-  const vtaByProvider: Record<string, { start: number; end: number } | null> = {}
+  const vtaByProvider: Record<string, { start: number; end: number }> = {}
   for (const r of vtaRows as any[]) {
     if (!r.is_active) continue
     vtaByProvider[String(r.provider_id)] = { start: hmsToMin(r.start_time), end: hmsToMin(r.end_time) }
@@ -226,7 +231,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       end:   r.end_time   ? hmsToMin(String(r.end_time))   : 24 * 60,
     })
   }
-  const overrideByPD: Record<string, { is_available: boolean; start: number; end: number } | null> = {}
+  const overrideByPD: Record<string, { is_available: boolean; start: number; end: number }> = {}
   for (const r of overrideRows as any[]) {
     const key = `${r.provider_id}|${r.date}`
     overrideByPD[key] = {
@@ -236,36 +241,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Build per-provider × per-day open slot lists.
+  // Build per-provider × per-day open slot lists. Precedence:
+  //   1. availability_overrides is the authoritative on/off switch.
+  //      No row → treated as OFF (no slots).
+  //      is_available=false → OFF (no slots).
+  //      is_available=true → use its start/end as the day's window.
+  //   2. visit_type_availability narrows the window (intersection) —
+  //      e.g., a sick-visit might only be offered 8-4 even if the
+  //      provider is working 8-5.
+  //   3. schedule_blocks (all_day → no slots; partial → subtract).
+  //   4. appointments → subtract.
   const providerResults: any[] = []
   let totalSlots = 0
   for (const p of providers as any[]) {
     const pid = String(p.id)
-    const base = vtaByProvider[pid]
-    if (!base) {
-      // No active visit-type window for this provider → nothing to show.
-      providerResults.push({ provider_id: pid, provider_name: p.name, days: days.map(d => ({ date: d.date, label: labelForOffset(d.offset, d.date), slots: [] })) })
-      continue
-    }
+    const vt = vtaByProvider[pid]
     const dayResults = days.map(d => {
-      const key = `${pid}|${d.date}`
-      // availability_overrides: if is_available=false (whole-day off) →
-      // no slots. If is_available=true with a window, use that window.
-      const ov = overrideByPD[key]
-      let winStart = base.start, winEnd = base.end
-      if (ov) {
-        if (!ov.is_available) return { date: d.date, label: labelForOffset(d.offset, d.date), slots: [] }
-        winStart = ov.start; winEnd = ov.end
-      }
-      const blocks = blockByPD[key] ?? []
-      const appts  = apptByPD[key]  ?? []
-      // If any schedule_block is all_day for this date → nothing.
-      if (blocks.some(b => b.all_day)) return { date: d.date, label: labelForOffset(d.offset, d.date), slots: [] }
+      const emptyDay = { date: d.date, label: labelForOffset(d.offset, d.date), slots: [] as string[] }
+      if (!vt) return emptyDay
+
+      const ov = overrideByPD[`${pid}|${d.date}`]
+      if (!ov || !ov.is_available) return emptyDay
+      let winStart = ov.start
+      let winEnd   = ov.end
+
+      // Narrow by visit-type window (intersection).
+      winStart = Math.max(winStart, vt.start)
+      winEnd   = Math.min(winEnd,   vt.end)
+      if (winStart >= winEnd) return emptyDay
+
+      const blocks = blockByPD[`${pid}|${d.date}`] ?? []
+      const appts  = apptByPD[`${pid}|${d.date}`]  ?? []
+      if (blocks.some(b => b.all_day)) return emptyDay
 
       const slots: string[] = []
       for (let t = winStart; t + duration <= winEnd; t += SLOT_STEP_MIN) {
-        // Overlap check: slot [t, t+duration) must not intersect any
-        // booked appointment or partial schedule_block.
         const slotEnd = t + duration
         const hitsAppt  = appts.some(a => t < a.start + a.dur && slotEnd > a.start)
         const hitsBlock = blocks.some(b => t < b.end && slotEnd > b.start)
