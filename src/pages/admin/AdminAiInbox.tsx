@@ -399,8 +399,8 @@ export function AdminAiInbox() {
                             </div>
 
                             {totalSlots === 0 ? (
-                              <div className="space-y-3">
-                                <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-lg p-3 text-[13px] text-[#78350F]">
+                              <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-xl p-4 space-y-3">
+                                <div className="text-[13px] text-[#78350F]">
                                   {payload.zone
                                     ? <>No providers available for an in-home sick visit in <strong>{payload.zone}</strong> in the next 2 days.</>
                                     : payload.zip
@@ -408,14 +408,19 @@ export function AdminAiInbox() {
                                       : <>No address on file for this patient — can't look up service area.</>}
                                 </div>
                                 {payload.zone && (
-                                  <Button
-                                    size="sm"
-                                    variant="primary"
-                                    loading={busy === r.id}
-                                    onClick={() => handleAddToWaitlist(r, payload)}
-                                  >
-                                    Add {payload.patient_name} to the waitlist
-                                  </Button>
+                                  <>
+                                    <div className="text-[13px] font-medium text-[#78350F]">
+                                      Add <strong>{payload.patient_name}</strong> to the waitlist so they're first in line when a slot opens?
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      loading={busy === r.id}
+                                      onClick={() => handleAddToWaitlist(r, payload)}
+                                    >
+                                      Add {payload.patient_name} to the waitlist
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             ) : (
