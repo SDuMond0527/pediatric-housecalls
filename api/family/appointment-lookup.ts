@@ -43,12 +43,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const [fam] = await sql`SELECT id FROM family_profiles WHERE cognito_sub = ${sub} LIMIT 1`
     if (!fam) return res.status(403).json({ error: 'Family not found' })
 
+    // Make sure the sibling_child_ids column exists before we SELECT it
+    // — older preview branches may not have it yet. Harmless on prod.
+    try { await sql`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS sibling_child_ids uuid[]` } catch {}
+
     const [row] = await sql`
       SELECT
         a.id              AS appointment_id,
         a.scheduled_date,
         a.visit_type,
         a.status          AS appointment_status,
+        a.sibling_child_ids AS sibling_child_ids,
         c.id              AS child_id,
         c.first_name      AS child_first_name,
         c.last_name       AS child_last_name,
@@ -64,7 +69,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       LIMIT 1
     `
     if (!row) return res.status(404).json({ error: 'Visit not found for this family.' })
-    return res.status(200).json(row)
+
+    // Hydrate sibling child rows (scoped to this family so a tampered
+    // sibling_child_ids array can't leak a kid from a different family).
+    // Sara 2026-12-10 — sibling added at book-time was invisible to the
+    // school-note flow.
+    let siblings: Array<{ id: string; first_name: string | null; last_name: string | null; date_of_birth: string | null }> = []
+    const sibIds = Array.isArray(row.sibling_child_ids) ? row.sibling_child_ids.filter(Boolean) : []
+    if (sibIds.length > 0) {
+      const sibRows = await sql`
+        SELECT id, first_name, last_name, date_of_birth
+        FROM children
+        WHERE id = ANY(${sibIds}::uuid[])
+          AND family_id = ${fam.id}::uuid`
+      siblings = (sibRows as any[]).map(r => ({
+        id: String(r.id),
+        first_name: r.first_name ?? null,
+        last_name: r.last_name ?? null,
+        date_of_birth: r.date_of_birth ? String(r.date_of_birth).split('T')[0] : null,
+      }))
+    }
+
+    return res.status(200).json({ ...row, siblings })
   } catch (e: any) {
     console.error('family/appointment-lookup error:', e)
     return res.status(500).json({ error: e?.message ?? 'Internal server error' })

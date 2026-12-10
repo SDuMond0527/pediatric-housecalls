@@ -572,14 +572,23 @@ export const familyGetAppointmentForSchoolNote = (id: string) =>
     provider_id: string | null
     provider_name: string | null
     provider_role: string | null
+    siblings: Array<{ id: string; first_name: string | null; last_name: string | null; date_of_birth: string | null }>
   }>(`/api/family/appointment-lookup?id=${encodeURIComponent(id)}`)
 
 export const familySubmitSchoolExcuseRequest = (body: {
   appointment_id: string
   excuse_dates: string
   additional_notes?: string
+  /** Which children on this appointment need a note. Must be a subset of
+   *  the appointment's primary child + sibling_child_ids. Server rejects
+   *  anyone outside that set. Omit to default to the primary child only
+   *  (legacy single-kid behavior). */
+  child_ids?: string[]
 }) =>
-  familyApiFetch<{ ok: true }>('/api/family/school-excuse-request', { method: 'POST', body: JSON.stringify(body) })
+  familyApiFetch<{ ok: true; sent_to?: string; results?: Array<{ child_id: string; child_name: string; blob_url: string; sent: boolean }> }>(
+    '/api/family/school-excuse-request',
+    { method: 'POST', body: JSON.stringify(body) }
+  )
 
 // Provider-initiated school note. Posts to the provider endpoint which
 // duplicates the PDF + email pipeline (no cross-file imports in api/ per

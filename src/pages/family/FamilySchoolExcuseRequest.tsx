@@ -22,12 +22,26 @@ export function FamilySchoolExcuseRequest() {
 
   const [loading, setLoading] = useState(true)
   const [appointment, setAppointment] = useState<any>(null)
-  const [child, setChild] = useState<any>(null)
+  // Every child seen at this visit — primary first, then any siblings
+  // added via the "any siblings also need to be seen?" prompt at
+  // booking. Blank-checkbox UX per Sara 2026-12-10 — parent explicitly
+  // picks who needs a note so we never generate an unwanted PDF.
+  const [visitChildren, setVisitChildren] = useState<Array<{ id: string; first_name: string | null; last_name: string | null; date_of_birth: string | null }>>([])
+  const [selectedChildIds, setSelectedChildIds] = useState<Set<string>>(new Set())
   const [excuseDates, setExcuseDates] = useState('')
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [submittedNames, setSubmittedNames] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+
+  function toggleChild(id: string) {
+    setSelectedChildIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -42,7 +56,7 @@ export function FamilySchoolExcuseRequest() {
         try {
           const row = await familyGetAppointmentForSchoolNote(appointmentId)
           if (!cancelled && row) {
-            const kid = children?.find(c => c.id === row.child_id) ?? {
+            const primary = children?.find(c => c.id === row.child_id) ?? {
               id: row.child_id,
               first_name: row.child_first_name,
               last_name: row.child_last_name,
@@ -54,7 +68,24 @@ export function FamilySchoolExcuseRequest() {
               visit_type: row.visit_type,
               child_id: row.child_id,
             })
-            setChild(kid)
+            // Build the full roster seen at this visit: primary + siblings.
+            // Prefer the fresh names off `children` from family auth context
+            // when available, so DOB etc. is current; fall back to whatever
+            // the server returned for siblings we don't know about locally.
+            const roster: Array<{ id: string; first_name: string | null; last_name: string | null; date_of_birth: string | null }> = []
+            roster.push({
+              id: String(primary.id),
+              first_name: primary.first_name ?? null,
+              last_name: primary.last_name ?? null,
+              date_of_birth: primary.date_of_birth ?? null,
+            })
+            for (const sib of (row.siblings ?? [])) {
+              const local = children?.find(c => c.id === sib.id)
+              roster.push(local ?? sib)
+            }
+            setVisitChildren(roster)
+            // Blank-checkbox default: NOTHING pre-selected, parent must pick.
+            setSelectedChildIds(new Set())
             return
           }
         } catch { /* fall through to legacy sources below */ }
@@ -75,7 +106,17 @@ export function FamilySchoolExcuseRequest() {
           const kidId = appt.child_id ?? brMatch?.child_id ?? null
           const kid = children?.find(c => c.id === kidId) ?? null
           setAppointment(appt)
-          setChild(kid)
+          // Legacy fallback — siblings aren't available via encounter-notes
+          // or booking-requests sources. Primary child only in the roster.
+          if (kid) {
+            setVisitChildren([{
+              id: String(kid.id),
+              first_name: kid.first_name ?? null,
+              last_name: kid.last_name ?? null,
+              date_of_birth: kid.date_of_birth ?? null,
+            }])
+            setSelectedChildIds(new Set())
+          }
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -94,31 +135,34 @@ export function FamilySchoolExcuseRequest() {
     } catch { return String(d) }
   }, [appointment])
 
-  const dobFormatted = useMemo(() => {
-    const d = child?.date_of_birth
-    if (!d) return '—'
-    try {
-      const [y, m, day] = String(d).split('T')[0].split('-').map(Number)
-      return format(new Date(y, m - 1, day), 'MMMM d, yyyy')
-    } catch { return String(d) }
-  }, [child])
-
-  const childName = child ? [child.first_name, child.last_name].filter(Boolean).join(' ') : ''
+  // DOB + child name now render per-row in the checkbox list below, so
+  // the previous page-level dobFormatted / childName derivations are
+  // no longer needed.
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    if (selectedChildIds.size === 0) {
+      setError('Please pick at least one child who needs a school note.')
+      return
+    }
     if (!excuseDates.trim()) {
       setError('Please tell us which dates need to be excused.')
       return
     }
     setSubmitting(true)
     try {
+      const chosen = Array.from(selectedChildIds)
       await familySubmitSchoolExcuseRequest({
         appointment_id: appointmentId,
         excuse_dates: excuseDates.trim(),
         additional_notes: notes.trim(),
+        child_ids: chosen,
       })
+      const names = visitChildren
+        .filter(c => selectedChildIds.has(String(c.id)))
+        .map(c => [c.first_name, c.last_name].filter(Boolean).join(' ') || 'Patient')
+      setSubmittedNames(names)
       setSubmitted(true)
     } catch (err: any) {
       setError(err?.message ?? 'Something went wrong. Please try again.')
@@ -128,13 +172,20 @@ export function FamilySchoolExcuseRequest() {
   }
 
   if (submitted) {
+    const noteCount = submittedNames.length
+    const subject = noteCount === 1 ? 'School note sent' : `${noteCount} school notes sent`
+    const who = noteCount <= 1
+      ? ''
+      : noteCount === 2
+        ? ` — one for ${submittedNames[0]} and one for ${submittedNames[1]}`
+        : ` — one for each: ${submittedNames.join(', ')}`
     return (
       <div className="max-w-xl mx-auto">
         <div className="bg-white border border-[#A9DFBF] rounded-2xl p-8 text-center shadow-sm">
           <CheckCircle2 size={40} className="text-[#1D9E75] mx-auto mb-3" />
-          <h2 className="font-display text-[20px] font-semibold text-[#1A1A2E] mb-2">School note sent</h2>
+          <h2 className="font-display text-[20px] font-semibold text-[#1A1A2E] mb-2">{subject}</h2>
           <p className="text-[14px] text-[#1A1A2E]/80 leading-relaxed">
-            We just emailed your school note. Check your inbox (and spam folder, just in case) — the note is attached as a PDF.
+            We just emailed your {noteCount === 1 ? 'school note' : 'school notes'}{who}. Check your inbox (and spam folder, just in case){noteCount === 1 ? ' — the note is attached as a PDF.' : ' — each note is attached as its own PDF.'}
           </p>
           <Button onClick={() => navigate('/family/dashboard')} className="mt-6">
             Back to dashboard
@@ -169,20 +220,60 @@ export function FamilySchoolExcuseRequest() {
 
       {!loading && appointment && (
         <form onSubmit={handleSubmit} className="bg-white border border-[#E8E8E4] rounded-2xl p-6 shadow-sm space-y-5">
-          {/* Auto-populated fields */}
-          <div className="bg-[#FAFAF8] rounded-xl border border-[#E8E8E4] p-4 space-y-2 text-[13px]">
-            <div className="flex justify-between">
-              <span className="text-[#555]">Patient</span>
-              <span className="font-medium text-[#1A1A2E]">{childName || '—'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#555]">Date of birth</span>
-              <span className="text-[#1A1A2E]">{dobFormatted}</span>
-            </div>
+          {/* Visit date */}
+          <div className="bg-[#FAFAF8] rounded-xl border border-[#E8E8E4] p-4 text-[13px]">
             <div className="flex justify-between">
               <span className="text-[#555]">Visit date</span>
               <span className="text-[#1A1A2E]">{visitDateFormatted}</span>
             </div>
+          </div>
+
+          {/* Which children need a school note? Blank checkboxes — parent
+              must pick. When a visit had siblings also seen, each is
+              listed here so the parent can request a note for any
+              combination. Sara 2026-12-10. */}
+          <div>
+            <label className="block text-[12px] font-semibold text-[#555] mb-2 uppercase tracking-wider">
+              Who needs a school note? <span className="text-[#B91C1C]">*</span>
+            </label>
+            <div className="space-y-2">
+              {visitChildren.map(c => {
+                const fullName = [c.first_name, c.last_name].filter(Boolean).join(' ') || 'Patient'
+                const dob = c.date_of_birth
+                  ? (() => {
+                      try {
+                        const [y, m, d] = String(c.date_of_birth).split('T')[0].split('-').map(Number)
+                        return format(new Date(y, m - 1, d), 'MMM d, yyyy')
+                      } catch { return String(c.date_of_birth) }
+                    })()
+                  : ''
+                const isSelected = selectedChildIds.has(String(c.id))
+                return (
+                  <label
+                    key={c.id}
+                    className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${
+                      isSelected ? 'bg-[#EEEDFE] border-[#7F77DD]' : 'bg-white border-[#E8E8E4] hover:border-[#AFA9EC]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleChild(String(c.id))}
+                      className="h-4 w-4 accent-[#7F77DD]"
+                    />
+                    <div className="flex-1">
+                      <div className="text-[14px] font-medium text-[#1A1A2E]">{fullName}</div>
+                      {dob && <div className="text-[12px] text-[#555]">DOB {dob}</div>}
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+            {visitChildren.length > 1 && (
+              <p className="text-[12px] text-[#1A1A2E]/70 mt-2 leading-relaxed">
+                We'll send one PDF per child — each addressed to that child only.
+              </p>
+            )}
           </div>
 
           <div>
@@ -226,7 +317,7 @@ export function FamilySchoolExcuseRequest() {
               Cancel
             </Button>
             <Button type="submit" loading={submitting}>
-              Generate & email school note
+              {selectedChildIds.size > 1 ? `Generate & email ${selectedChildIds.size} school notes` : 'Generate & email school note'}
             </Button>
           </div>
         </form>

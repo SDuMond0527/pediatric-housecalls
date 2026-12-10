@@ -282,106 +282,153 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { appointment_id, excuse_dates, additional_notes } = req.body ?? {}
+    // Accept EITHER a child_ids array (new multi-sibling flow, 2026-12-10)
+    // OR the legacy single-child shape for backward compat with any
+    // older client build still in the field.
+    const { appointment_id, excuse_dates, additional_notes, child_ids: child_ids_body } = req.body ?? {}
     if (!appointment_id) return res.status(400).json({ error: 'appointment_id required' })
     if (!excuse_dates || !String(excuse_dates).trim()) {
       return res.status(400).json({ error: 'Please tell us which dates need to be excused.' })
     }
+    const requestedChildIds: string[] = Array.isArray(child_ids_body)
+      ? child_ids_body.map((x: any) => String(x ?? '').trim()).filter(Boolean)
+      : []
 
     const [fam] = await sql`SELECT id, email, display_name, phone, practice_id FROM family_profiles WHERE cognito_sub = ${sub} LIMIT 1`
     if (!fam) return res.status(403).json({ error: 'Family not found' })
     if (!fam.email) return res.status(400).json({ error: 'No email address on file. Please update your profile first.' })
 
-    // Ownership check + full context for the PDF.
-    const [row] = await sql`
+    // Make sure the sibling_child_ids column exists before we SELECT it.
+    try { await sql`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS sibling_child_ids uuid[]` } catch {}
+
+    // Ownership check + context for the PDF. We load the appointment's
+    // primary child + the full list of allowed children (primary +
+    // any siblings also seen at this visit).
+    const [appt] = await sql`
       SELECT
         a.id AS appointment_id,
         a.scheduled_date,
         a.visit_type,
         a.provider_id,
-        c.id AS child_id,
-        c.first_name, c.last_name, c.date_of_birth,
+        a.child_id,
+        a.sibling_child_ids,
         p.id AS prov_id, p.name AS prov_name, p.role AS prov_role, p.npi AS prov_npi
       FROM appointments a
       LEFT JOIN children c ON c.id = a.child_id
       LEFT JOIN providers p ON p.id = a.provider_id
       WHERE a.id = ${appointment_id}::uuid
         AND c.family_id = ${fam.id}::uuid
-      LIMIT 1
-    `
-    if (!row) return res.status(404).json({ error: 'Visit not found for this family.' })
-    if (!row.prov_name) return res.status(500).json({ error: 'Visit has no rendering provider on file — contact the office.' })
+      LIMIT 1`
+    if (!appt) return res.status(404).json({ error: 'Visit not found for this family.' })
+    if (!appt.prov_name) return res.status(500).json({ error: 'Visit has no rendering provider on file — contact the office.' })
 
-    const childName = [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Patient'
+    // Default (legacy path): single note for the appointment's primary child.
+    const allowedChildIds = new Set<string>([String(appt.child_id)])
+    const sibIds = Array.isArray(appt.sibling_child_ids) ? appt.sibling_child_ids.filter(Boolean) : []
+    for (const sid of sibIds) allowedChildIds.add(String(sid))
+
+    // Reject any requested child that wasn't actually on this appointment,
+    // even if they're in the same family — prevents a parent requesting a
+    // note for a kid who wasn't seen.
+    const targetChildIds: string[] = requestedChildIds.length > 0
+      ? requestedChildIds.filter(id => allowedChildIds.has(id))
+      : [String(appt.child_id)]
+    if (targetChildIds.length === 0) {
+      return res.status(400).json({ error: 'Please pick at least one child who needs a school note.' })
+    }
+    const invalidRequested = requestedChildIds.filter(id => !allowedChildIds.has(id))
+    if (invalidRequested.length > 0) {
+      return res.status(400).json({ error: 'One or more selected children were not part of this visit.' })
+    }
+
+    // Load each target child in one query (filtered by family for safety).
+    const childRows = await sql`
+      SELECT id, first_name, last_name, date_of_birth
+      FROM children
+      WHERE id = ANY(${targetChildIds}::uuid[])
+        AND family_id = ${fam.id}::uuid`
+    if ((childRows as any[]).length !== targetChildIds.length) {
+      return res.status(404).json({ error: 'One or more selected children not found.' })
+    }
+
     const excuseDatesStr = String(excuse_dates).trim()
     const notesStr = String(additional_notes ?? '').trim()
-
-    // 1. Generate the PDF.
-    const pdfBytes = await buildSchoolNotePdf({
-      childFirstName: row.first_name ?? '',
-      childLastName:  row.last_name  ?? '',
-      childDob:       row.date_of_birth ?? null,
-      visitDate:      row.scheduled_date,
-      excuseDates:    excuseDatesStr,
-      parentAdditionalNotes: notesStr,
-      providerName:   row.prov_name,
-      providerRole:   row.prov_role ?? null,
-      providerNpi:    row.prov_npi ?? null,
-    })
-
-    // 2. Store the PDF on Blob (public URL, random suffix prevents guessing).
-    const safeName = childName.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'patient'
     const todayStamp = new Date().toISOString().slice(0, 10)
-    const filename = `School-Note-${safeName}-${todayStamp}.pdf`
-    const blob = await put(`school-notes/${row.child_id}/${filename}`, Buffer.from(pdfBytes), {
-      access: 'public',
-      addRandomSuffix: true,
-      contentType: 'application/pdf',
-    })
 
-    // 3. Email the parent + BCC Pam.
-    let sentAt: Date | null = null
-    let sendError: string | null = null
-    try {
-      await sendEmailWithAttachment(
-        fam.email,
-        SCHOOL_NOTE_BCC,
-        `School absence note — ${childName}`,
-        buildParentEmailBody(row.first_name ?? ''),
-        pdfBytes,
-        filename,
-      )
-      sentAt = new Date()
-    } catch (e: any) {
-      // Don't fail the whole flow — the PDF is already generated and
-      // persisted; Pam can resend from the admin surface if the email
-      // delivery itself blew up.
-      console.error('school note email send failed:', e?.message)
-      sendError = e?.message ?? 'unknown'
+    const results: { child_id: string; child_name: string; blob_url: string; sent: boolean }[] = []
+    const errors: string[] = []
+
+    for (const child of childRows as any[]) {
+      const cName = [child.first_name, child.last_name].filter(Boolean).join(' ') || 'Patient'
+      try {
+        const pdfBytes = await buildSchoolNotePdf({
+          childFirstName: child.first_name ?? '',
+          childLastName:  child.last_name  ?? '',
+          childDob:       child.date_of_birth ?? null,
+          visitDate:      appt.scheduled_date,
+          excuseDates:    excuseDatesStr,
+          parentAdditionalNotes: notesStr,
+          providerName:   appt.prov_name,
+          providerRole:   appt.prov_role ?? null,
+          providerNpi:    appt.prov_npi ?? null,
+        })
+
+        const safeName = cName.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'patient'
+        const filename = `School-Note-${safeName}-${todayStamp}.pdf`
+        const blob = await put(`school-notes/${child.id}/${filename}`, Buffer.from(pdfBytes), {
+          access: 'public',
+          addRandomSuffix: true,
+          contentType: 'application/pdf',
+        })
+
+        let sentAt: Date | null = null
+        let sendError: string | null = null
+        try {
+          await sendEmailWithAttachment(
+            fam.email,
+            SCHOOL_NOTE_BCC,
+            `School absence note — ${cName}`,
+            buildParentEmailBody(child.first_name ?? ''),
+            pdfBytes,
+            filename,
+          )
+          sentAt = new Date()
+        } catch (e: any) {
+          console.error('school note email send failed for', cName, ':', e?.message)
+          sendError = e?.message ?? 'unknown'
+        }
+
+        await sql`
+          INSERT INTO school_notes (
+            practice_id, child_id, appointment_id,
+            requested_by_family_id, requested_by_name,
+            excuse_dates_text, parent_additional_notes,
+            rendering_provider_id, rendering_provider_name, rendering_provider_npi,
+            blob_url, filename, sent_to_email, sent_at, status
+          )
+          VALUES (
+            ${fam.practice_id}::uuid, ${child.id}::uuid, ${appointment_id}::uuid,
+            ${fam.id}::uuid, ${fam.display_name ?? fam.email ?? 'Family'},
+            ${excuseDatesStr}, ${notesStr || null},
+            ${appt.prov_id}::uuid, ${appt.prov_name}, ${appt.prov_npi ?? null},
+            ${blob.url}, ${filename}, ${sentAt ? fam.email : null}, ${sentAt}, ${sendError ? 'send_failed' : 'sent'}
+          )`
+
+        results.push({ child_id: String(child.id), child_name: cName, blob_url: blob.url, sent: sentAt != null })
+        if (sendError) errors.push(`${cName}: email send failed (${sendError})`)
+      } catch (e: any) {
+        console.error('school note generation failed for', cName, ':', e?.message)
+        errors.push(`${cName}: ${e?.message ?? 'generation failed'}`)
+      }
     }
 
-    // 4. Persist audit row.
-    await sql`
-      INSERT INTO school_notes (
-        practice_id, child_id, appointment_id,
-        requested_by_family_id, requested_by_name,
-        excuse_dates_text, parent_additional_notes,
-        rendering_provider_id, rendering_provider_name, rendering_provider_npi,
-        blob_url, filename, sent_to_email, sent_at, status
-      )
-      VALUES (
-        ${fam.practice_id}::uuid, ${row.child_id}::uuid, ${appointment_id}::uuid,
-        ${fam.id}::uuid, ${fam.display_name ?? fam.email ?? 'Family'},
-        ${excuseDatesStr}, ${notesStr || null},
-        ${row.prov_id}::uuid, ${row.prov_name}, ${row.prov_npi ?? null},
-        ${blob.url}, ${filename}, ${sentAt ? fam.email : null}, ${sentAt}, ${sendError ? 'send_failed' : 'sent'}
-      )
-    `
-
-    if (sendError) {
-      return res.status(500).json({ error: `Note generated but email send failed: ${sendError}. The office has been notified.` })
+    if (results.length === 0) {
+      return res.status(500).json({ error: `No school notes were generated. ${errors.join(' · ')}` })
     }
-    return res.status(200).json({ ok: true, sent_to: fam.email, blob_url: blob.url })
+    if (errors.length > 0) {
+      return res.status(207).json({ ok: true, sent_to: fam.email, results, errors })
+    }
+    return res.status(200).json({ ok: true, sent_to: fam.email, results })
   } catch (e: any) {
     console.error('school-excuse-request error:', e)
     return res.status(500).json({ error: e?.message ?? 'Internal server error' })
