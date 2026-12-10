@@ -110,6 +110,7 @@
     { "src": "/api/visit-type-availability/([^/]+)", "dest": "/api/visit-type-availability/[providerId]?providerId=$1" },
     { "src": "/api/waitlist-entries/([^/]+)", "dest": "/api/waitlist-entries/[id]?id=$1" },
     { "src": "/api/zone-restrictions/([^/]+)", "dest": "/api/zone-restrictions/[id]?id=$1" },
+    { "src": "/api/ai-inquiries/([^/]+)/available-slots", "dest": "/api/ai-inquiries/[id]/available-slots?id=$1" },
     { "src": "/api/ai-inquiries/([^/]+)", "dest": "/api/ai-inquiries/[id]?id=$1" },
     { "src": "/(.*)", "dest": "/index.html" }
   ]

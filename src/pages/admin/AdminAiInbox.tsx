@@ -1,9 +1,23 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Inbox, User, Phone, Calendar, ExternalLink, Check, RefreshCw, AlertCircle, Send } from 'lucide-react'
-import { getAiInquiries, claimAiInquiry, unclaimAiInquiry, resolveAiInquiry, sendAiInquirySignupLink, type AiInquiry } from '../../lib/api'
+import { Inbox, User, Phone, Calendar, ExternalLink, Check, RefreshCw, AlertCircle, Send, MapPin, CalendarClock } from 'lucide-react'
+import {
+  getAiInquiries, claimAiInquiry, unclaimAiInquiry, resolveAiInquiry,
+  sendAiInquirySignupLink, getAiInquirySlots,
+  createAppointmentWithOverlapRetry, createWaitlistEntry,
+  type AiInquiry, type AiInquirySlotsResponse,
+} from '../../lib/api'
 import { Button } from '../../components/ui/Button'
 import { useAuth } from '../../contexts/AuthContext'
+
+// "9:00 AM" → 'HH:MM:SS' for the appointments.scheduled_time column.
+function displayTo24(disp: string): string {
+  const [t, ampm] = disp.split(' ')
+  let [h, m] = t.split(':').map(Number)
+  if (ampm === 'PM' && h !== 12) h += 12
+  if (ampm === 'AM' && h === 12) h = 0
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`
+}
 
 type Tab = 'open' | 'claimed' | 'resolved'
 
@@ -103,6 +117,95 @@ export function AdminAiInbox() {
       await load()
     } catch (e: any) {
       alert(e?.message ?? 'Failed to mark resolved')
+    } finally { setBusy(null) }
+  }
+
+  // ── Service-area availability + booking (matched inquiries only) ──
+  // slotsByInquiry: null = not fetched; object = result payload.
+  // slotsLoading: inquiry id currently fetching.
+  const [slotsByInquiry, setSlotsByInquiry] = useState<Record<string, AiInquirySlotsResponse>>({})
+  const [slotsLoading, setSlotsLoading] = useState<string | null>(null)
+
+  async function handleSearchSlots(id: string) {
+    setSlotsLoading(id)
+    try {
+      const data = await getAiInquirySlots(id)
+      setSlotsByInquiry(prev => ({ ...prev, [id]: data }))
+    } catch (e: any) {
+      alert(e?.message ?? 'Could not load availability for this patient.')
+    } finally { setSlotsLoading(null) }
+  }
+
+  async function handleBookSlot(
+    inquiry: AiInquiry,
+    payload: AiInquirySlotsResponse,
+    providerId: string,
+    providerName: string,
+    date: string,
+    displayTime: string,
+  ) {
+    const niceDate = new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
+    const ok = window.confirm(
+      `Book an ${payload.visit_type.toLowerCase()} for ${payload.patient_name} with ${providerName} on ${niceDate} at ${displayTime}?`
+    )
+    if (!ok) return
+    setBusy(inquiry.id)
+    try {
+      // Prefill the appointment notes with the parent's inquiry text so
+      // the provider has the same context the inbox did when they open
+      // the appointment on their schedule. Sara 2026-12-10.
+      const noteLines = [
+        `From AI inquiry — ${inquiry.parent_name}:`,
+        inquiry.inquiry_text,
+      ]
+      await createAppointmentWithOverlapRetry(
+        {
+          provider_id: providerId,
+          visit_type: payload.visit_type,
+          zone: payload.zone ?? payload.zip ?? 'Unspecified',
+          scheduled_time: displayTo24(displayTime),
+          scheduled_date: date,
+          status: 'upcoming',
+          notes: noteLines.join('|'),
+          duration_minutes: payload.duration_minutes,
+          child_id: inquiry.child_id ?? undefined,
+        },
+        msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
+      )
+      await resolveAiInquiry(
+        inquiry.id,
+        `Booked ${payload.visit_type.toLowerCase()} with ${providerName} on ${niceDate} at ${displayTime}.`,
+      )
+      notifyInboxChanged()
+      setExpanded(null)
+      await load()
+    } catch (e: any) {
+      alert(`Could not book: ${e?.message ?? 'unknown error'}`)
+    } finally { setBusy(null) }
+  }
+
+  async function handleAddToWaitlist(inquiry: AiInquiry, payload: AiInquirySlotsResponse) {
+    const ok = window.confirm(
+      `Add ${payload.patient_name} to the waitlist for ${payload.visit_type.toLowerCase()} in ${payload.zone ?? 'their area'}?`
+    )
+    if (!ok) return
+    setBusy(inquiry.id)
+    try {
+      await createWaitlistEntry({
+        child_id: inquiry.child_id ?? undefined,
+        visit_type: payload.visit_type,
+        zone: payload.zone ?? undefined,
+        notes: `From AI inquiry — ${inquiry.parent_name}: ${inquiry.inquiry_text}`,
+      })
+      await resolveAiInquiry(
+        inquiry.id,
+        `Added to waitlist for ${payload.visit_type.toLowerCase()} — no openings in the next 2 days.`,
+      )
+      notifyInboxChanged()
+      setExpanded(null)
+      await load()
+    } catch (e: any) {
+      alert(`Could not add to waitlist: ${e?.message ?? 'unknown error'}`)
     } finally { setBusy(null) }
   }
 
@@ -260,6 +363,99 @@ export function AdminAiInbox() {
                       {r.inquiry_text}
                     </div>
                   </div>
+
+                  {/* Service-area availability — only offered for matched
+                      inquiries that aren't resolved yet. Clicking fetches
+                      open in-home sick visit slots for the patient's
+                      zone across today + next 2 days. Sara 2026-12-10. */}
+                  {r.match_status === 'matched' && r.child_id && !r.resolved_at && (
+                    <div>
+                      {!slotsByInquiry[r.id] ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={slotsLoading === r.id}
+                          onClick={() => handleSearchSlots(r.id)}
+                        >
+                          <MapPin size={13} /> Search availability for in-home sick visit in this patient's area
+                        </Button>
+                      ) : (() => {
+                        const payload = slotsByInquiry[r.id]
+                        const totalSlots = payload.providers.reduce((n, p) => n + p.days.reduce((m, d) => m + d.slots.length, 0), 0)
+                        return (
+                          <div className="bg-white border border-[#E8E8E4] rounded-xl p-4 space-y-3">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="text-[11px] font-semibold text-[#555] uppercase tracking-wider inline-flex items-center gap-1">
+                                <CalendarClock size={12} />
+                                {payload.visit_type} · {payload.zone ?? payload.zip ?? 'service area'}
+                              </div>
+                              <button
+                                className="text-[11px] text-[#7F77DD] hover:underline"
+                                onClick={() => handleSearchSlots(r.id)}
+                                disabled={slotsLoading === r.id}
+                              >
+                                {slotsLoading === r.id ? 'Refreshing…' : 'Refresh'}
+                              </button>
+                            </div>
+
+                            {totalSlots === 0 ? (
+                              <div className="space-y-3">
+                                <div className="bg-[#FFF8E6] border border-[#FAC775]/40 rounded-lg p-3 text-[13px] text-[#78350F]">
+                                  {payload.zone
+                                    ? <>No providers available for an in-home sick visit in <strong>{payload.zone}</strong> in the next 2 days.</>
+                                    : payload.zip
+                                      ? <>No service-area zone configured for zip <strong>{payload.zip}</strong>. Check Practice settings → Zones.</>
+                                      : <>No address on file for this patient — can't look up service area.</>}
+                                </div>
+                                {payload.zone && (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    loading={busy === r.id}
+                                    onClick={() => handleAddToWaitlist(r, payload)}
+                                  >
+                                    Add {payload.patient_name} to the waitlist
+                                  </Button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-3">
+                                {payload.providers.map(p => {
+                                  const providerTotal = p.days.reduce((n, d) => n + d.slots.length, 0)
+                                  if (providerTotal === 0) return null
+                                  return (
+                                    <div key={p.provider_id} className="border border-[#E8E8E4] rounded-lg p-3 bg-[#FAFAF8]">
+                                      <div className="text-[13px] font-semibold text-[#1A1A2E] mb-2">{p.provider_name}</div>
+                                      <div className="space-y-2">
+                                        {p.days.map(d => d.slots.length > 0 && (
+                                          <div key={d.date}>
+                                            <div className="text-[11px] font-medium text-[#555] mb-1">{d.label}</div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                              {d.slots.map(s => (
+                                                <button
+                                                  key={s}
+                                                  disabled={busy === r.id}
+                                                  onClick={() => handleBookSlot(r, payload, p.provider_id, p.provider_name, d.date, s)}
+                                                  className="px-2 py-1 rounded-md border border-[#7F77DD] bg-white text-[12px] font-medium text-[#7F77DD] hover:bg-[#EEEDFE] disabled:opacity-50"
+                                                  title={`Book ${payload.visit_type.toLowerCase()} with ${p.provider_name} on ${d.label} at ${s}`}
+                                                >
+                                                  {s}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </div>
+                  )}
 
                   {r.resolution_note && (
                     <div>

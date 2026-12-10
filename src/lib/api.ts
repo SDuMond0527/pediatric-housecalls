@@ -995,6 +995,24 @@ export const unclaimAiInquiry = (id: string) =>
 export const resolveAiInquiry = (id: string, resolution_note?: string) =>
   apiFetch<AiInquiry>(`/api/ai-inquiries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'resolve', resolution_note }) })
 
+// Service-area availability lookup for a matched inquiry — returns
+// open slots grouped by provider × day across today + 2 days out.
+export interface AiInquirySlotsResponse {
+  empty: boolean
+  zip: string | null
+  zone: string | null
+  patient_name: string
+  visit_type: string
+  duration_minutes: number
+  providers: Array<{
+    provider_id: string
+    provider_name: string
+    days: Array<{ date: string; label: string; slots: string[] }>
+  }>
+}
+export const getAiInquirySlots = (id: string) =>
+  apiFetch<AiInquirySlotsResponse>(`/api/ai-inquiries/${id}/available-slots`)
+
 // Texts the parent a magic link to /family/signup?inq=TOKEN so a brand-new
 // family can complete FamilySetup themselves — no skeleton chart from the
 // provider side. Returns the updated inquiry with signup_link_sent_at set.
