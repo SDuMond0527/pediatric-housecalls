@@ -2808,17 +2808,19 @@ export function AdminClaims() {
                                 </span>
                               )
                             })()}
-                            {/* ERA received + statement auto-sent/paid + Andrea
-                                hasn't acknowledged yet. Pulsing purple to grab
-                                her attention; inline "Mark reviewed" button
-                                clears era_seen_at and drops the claim off
-                                Submitted (hasReachedTerminalState becomes true).
-                                Sara 2026-10-06. */}
-                            {c.era_received_at && !c.era_seen_at &&
-                              (c.statement_status === 'sent' || c.statement_status === 'paid' || !!c.statement_sent_at) && (
+                            {/* Every unseen ERA renders the pulsing NEW ERA
+                                badge + an inline "Mark ERA reviewed" button.
+                                Previously the button only showed when the
+                                ERA auto-fired a patient statement, but
+                                auto-statement-send was removed entirely
+                                2026-12-02 (project_no_automated_statement_
+                                sending.md), so the gated branch is dead
+                                code. Collapsed into a single path. Sara
+                                2026-12-10. */}
+                            {c.era_received_at && !c.era_seen_at && (
                               <>
-                                <span className="ml-2 inline-flex items-center gap-1 bg-[#7F77DD] text-white px-2 py-0.5 rounded-full text-[10px] font-semibold animate-pulse whitespace-nowrap">
-                                  <Zap size={9} /> ERA back clean · statement auto-sent
+                                <span className="ml-2 inline-flex items-center gap-0.5 bg-[#7F77DD] text-white px-1.5 py-0.5 rounded-full text-[10px] font-semibold animate-pulse">
+                                  <Zap size={9} /> NEW ERA
                                 </span>
                                 <button
                                   type="button"
@@ -2833,17 +2835,11 @@ export function AdminClaims() {
                                     }
                                   }}
                                   className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-[#7F77DD] text-[#7F77DD] hover:bg-[#EEEDFE] transition-colors whitespace-nowrap"
-                                  title="Confirm you've reviewed the ERA. The claim will drop off the Submitted tab."
+                                  title="Confirm you've reviewed the ERA."
                                 >
                                   <Check size={10} /> Mark ERA reviewed
                                 </button>
                               </>
-                            )}
-                            {c.era_received_at && !c.era_seen_at &&
-                              !(c.statement_status === 'sent' || c.statement_status === 'paid' || !!c.statement_sent_at) && (
-                              <span className="ml-2 inline-flex items-center gap-0.5 bg-[#7F77DD] text-white px-1.5 py-0.5 rounded-full text-[10px] font-semibold animate-pulse">
-                                <Zap size={9} /> NEW ERA
-                              </span>
                             )}
                             {c.era_received_at && c.era_seen_at && (
                               <span className="ml-2 inline-flex items-center gap-0.5 bg-[#E1F5EE] text-[#085041] px-1.5 py-0.5 rounded-full text-[10px] font-semibold">
