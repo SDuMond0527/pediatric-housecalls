@@ -322,6 +322,11 @@ function providerNotificationEmail(data: {
   visitType: string, date: string, time: string,
   zone: string, ref: string, providerName: string,
 }) {
+  // Visit type intentionally omitted from the rendered body per
+  // feedback_no_phi_in_sms.md — the body stays PHI-free. The caller
+  // still passes it in because historical call sites always have, but
+  // we don't render it. Date + time + zone (geographic, non-PHI) are
+  // the only details here; full patient context is one click away.
   const firstName = data.providerName.split(' ').slice(-2)[0]
   return `<!DOCTYPE html>
 <html>
@@ -341,7 +346,6 @@ function providerNotificationEmail(data: {
 
     <table width="100%" style="background:#FAFAF8;border-radius:12px;border:1px solid #E8E8E4;margin-bottom:24px;">
       <tr><td style="padding:20px;">
-        <div style="font-size:18px;font-weight:600;margin-bottom:16px;">${data.visitType}</div>
         ${row('📅', 'Date', data.date)}
         ${row('🕐', 'Time', data.time)}
         ${row('📍', 'Zone', data.zone)}
@@ -349,7 +353,7 @@ function providerNotificationEmail(data: {
     </table>
 
     <div style="background:#EEEDFE;border-radius:10px;padding:14px 16px;margin-bottom:24px;font-size:13px;color:#3C3489;">
-      Patient details are available in your Charm Health portal. Log in to the provider portal to view and manage this appointment.
+      Patient + visit details are available in the provider portal. Log in to view and manage this appointment.
     </div>
 
     <a href="${PORTAL_URL}/today" style="display:inline-block;background:#7F77DD;color:#fff;text-decoration:none;padding:12px 24px;border-radius:10px;font-size:14px;font-weight:500;">View my schedule</a>
@@ -1323,7 +1327,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           providerName: body.providerName,
         }),
         providerSms: `${practiceName}: Confirmed — your waitlist pickup on ${dateFormatted} at ${body.time}. View: ${PORTAL_URL}/today`,
-        adminSms: `${practiceName}: Waitlist patient booked. View: ${PORTAL_URL}/admin/waitlist`,
+        adminSms: `${practiceName}: Waitlist patient booked for ${dateFormatted} at ${body.time}. View: ${PORTAL_URL}/admin/waitlist`,
       })
 
       const pickupDesc = `a waitlist patient (zip ${entry.zip}${entry.state ? `, ${entry.state}` : ''})`
@@ -1661,10 +1665,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         familySubject: `Appointment confirmed — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''} · ${practiceName}`,
         familyHtml,
         familySms: `${practiceName}: Appointment confirmed for ${childName} on ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''} with ${providerName}. Log in for details: ${PORTAL_URL}/family/dashboard`,
-        providerSubject: `New appointment: ${childName} — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}`,
+        providerSubject: `New appointment — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}`,
         providerHtml: providerNotificationEmail({ visitType: appt.visit_type, date: dateFormatted, time: timeStr, zone: appt.zone ?? '', ref: appt.id, providerName }),
-        providerSms: `${practiceName}: New appointment — ${childName}, ${appt.visit_type}, ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}. View: ${PORTAL_URL}/today`,
-        adminSms: `${practiceName}: Appointment booked from patient chart for ${childName}. View: ${PORTAL_URL}/admin/schedule`,
+        providerSms: `${practiceName}: New appointment on your schedule — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}. View: ${PORTAL_URL}/today`,
+        adminSms: `${practiceName}: New appointment booked for ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}. View: ${PORTAL_URL}/admin/schedule`,
       })
       return res.json({ ok: true })
     }
@@ -1841,10 +1845,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (assignedProvider?.email) {
         const html = providerNotificationEmail({ visitType, date: dateFormatted, time: timeStr, zone: body.zone ?? '', ref: '', providerName: assignedProvider.name })
-        await sendEmail(assignedProvider.email, `New appointment added — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}`, html).catch(e => console.error('Appt added provider email failed:', e))
+        await sendEmail(assignedProvider.email, `New appointment on your schedule — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}`, html).catch(e => console.error('Appt added provider email failed:', e))
       }
       if (assignedProvider?.phone) {
-        await sendSMS(assignedProvider.phone, `${practiceName}: New appointment added to your schedule — ${visitType}, ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}. View: ${PORTAL_URL}/today`).catch(e => console.error('Appt added provider SMS failed:', e))
+        await sendSMS(assignedProvider.phone, `${practiceName}: New appointment on your schedule — ${dateFormatted}${timeStr ? ` at ${timeStr}` : ''}. View: ${PORTAL_URL}/today`).catch(e => console.error('Appt added provider SMS failed:', e))
       }
 
       await notifyAdmins(sql, `${practiceName}: Appointment added for ${providerName ?? 'provider'}. View: ${PORTAL_URL}/admin/schedule`, addedPracticeId ?? undefined)
@@ -2910,7 +2914,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const practiceId = (provider?.practice_id as string | undefined) ?? (booking.practice_id as string | undefined)
     const { name: practiceName, isPediatric } = await resolvePracticeContext(sql, practiceId ?? null)
 
-    const notifSubject = `New appointment: ${booking.visit_type} — ${dateFormatted} at ${booking.preferred_time}`
+    const notifSubject = `New appointment — ${dateFormatted} at ${booking.preferred_time}`
     const notifHtml = providerNotificationEmail({
       visitType: booking.visit_type,
       date: dateFormatted,
@@ -2919,7 +2923,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ref: booking.reference_code,
       providerName: provider?.name || 'Provider',
     })
-    const notifSms = `${practiceName}: New appointment booked. View: ${PORTAL_URL}/today`
+    const notifSms = `${practiceName}: New appointment on your schedule — ${dateFormatted} at ${booking.preferred_time}. View: ${PORTAL_URL}/today`
 
     // For CMA+telemedicine or In-home IV fluids: notify the paired MD/NP. Find
     // them via reference code in appointments.notes rather than re-running an
@@ -2980,7 +2984,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       providerSubject: notifSubject,
       providerHtml: notifHtml,
       providerSms: notifSms,
-      adminSms: `${practiceName}: New appointment booked. View: ${PORTAL_URL}/admin/schedule`,
+      adminSms: `${practiceName}: New appointment booked for ${dateFormatted} at ${booking.preferred_time}. View: ${PORTAL_URL}/admin/schedule`,
       excludeAdminIds: onCallProviderId ? [onCallProviderId] : [],
     })
 
