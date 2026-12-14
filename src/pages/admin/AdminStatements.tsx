@@ -256,6 +256,7 @@ export function AdminStatements() {
           claim={statementClaim}
           onClose={() => setStatementClaim(null)}
           onSent={() => { setStatementClaim(null); load() }}
+          onSaved={() => load()}
         />
       )}
     </div>

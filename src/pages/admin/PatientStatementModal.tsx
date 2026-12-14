@@ -31,6 +31,11 @@ interface Props {
   claim: any
   onClose: () => void
   onSent: () => void
+  /** Called after a successful edit-save (not send). Parent should
+   *  refresh its list so the new total/status shows without a page
+   *  reload — the modal stays open. Sara 2026-12-14 (Parrella case:
+   *  saved $147.26 but list still showed $0.00). */
+  onSaved?: () => void
 }
 
 
@@ -43,7 +48,7 @@ function fmtDate(d: string | null | undefined) {
   } catch { return d ?? '—' }
 }
 
-export function PatientStatementModal({ claim, onClose, onSent }: Props) {
+export function PatientStatementModal({ claim, onClose, onSent, onSaved }: Props) {
   const [statement, setStatement] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -321,6 +326,7 @@ export function PatientStatementModal({ claim, onClose, onSent }: Props) {
       setStatement(saved)
       populateFromStatement(saved)
       setEditing(false)
+      onSaved?.()
     } catch (e: any) {
       setError(e.message ?? 'Failed to save statement')
     } finally {
