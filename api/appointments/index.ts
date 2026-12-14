@@ -74,23 +74,88 @@ async function createAppointmentCore(
     }
   }
 
+  // Overlap + block checks. Split into two sections so the admin
+  // override (allow_overlap=true) can still intentionally double-book
+  // a time slot — BUT can never override a block the provider set.
+  // A block means "I cannot be seeing patients at this time, period"
+  // and must apply to every path and every role (Sara 2026-12-14).
+  const [nh, nm] = String(scheduled_time).split(':').map(Number)
+  const newStart = nh * 60 + nm
+  const newDur = duration_minutes ?? VISIT_DURATIONS[visit_type] ?? 60
+  const newEnd = newStart + newDur
+  const hmsToMin = (s: string): number => {
+    const [h, m] = String(s).split(':').map(Number)
+    return h * 60 + (m || 0)
+  }
+
+  // 1) Existing appointments on this provider for this date.
+  //    Bypassable by admins / providers with allow_overlap=true after
+  //    a confirm-first "this double-books" dialog.
   if (!allow_overlap) {
-    const [nh, nm] = String(scheduled_time).split(':').map(Number)
-    const newStart = nh * 60 + nm
-    const newDur = duration_minutes ?? VISIT_DURATIONS[visit_type] ?? 60
-    const newEnd = newStart + newDur
     const existing = await sql`
       SELECT scheduled_time, COALESCE(duration_minutes, 60) AS duration_minutes
       FROM appointments
       WHERE provider_id = ${provider_id}::uuid AND practice_id = ${practiceId}::uuid
         AND scheduled_date = ${scheduled_date}::date AND status != 'cancelled'`
     for (const row of existing as Array<{ scheduled_time: string; duration_minutes: number }>) {
-      const [eh, em] = String(row.scheduled_time).split(':').map(Number)
-      const exStart = eh * 60 + em
+      const exStart = hmsToMin(String(row.scheduled_time))
       const exEnd = exStart + (row.duration_minutes ?? 60)
       if (newStart < exEnd && newEnd > exStart) {
         return { primary: null, secondary: null, error: 'That time overlaps another appointment on this provider\'s schedule. Please choose a different time.', errorCode: 'overlap' }
       }
+    }
+  }
+
+  // 2) schedule_blocks + 3) time_blocks. ALWAYS run — admins cannot
+  //    bypass with allow_overlap. Provider must delete the block first
+  //    if they want to accept bookings during that window. Sara 2026-12-14.
+  //
+  //    schedule_blocks covers this date iff date = scheduled_date
+  //    OR start_date <= scheduled_date <= end_date. all_day=true →
+  //    reject outright. Otherwise reject only on time intersection.
+  //    Blocks auto-generated from existing appointments (reason starts
+  //    with 'appt:') are skipped here — the appointment-overlap loop
+  //    above already covers them and we don't want to show a confusing
+  //    "blocked" message for what is actually a double-book.
+  const blocks = await sql`
+    SELECT all_day, start_time::text AS start_time, end_time::text AS end_time, label, reason
+    FROM schedule_blocks
+    WHERE provider_id = ${provider_id}::uuid
+      AND (practice_id = ${practiceId}::uuid OR practice_id IS NULL)
+      AND (
+        date = ${scheduled_date}::date
+        OR (start_date IS NOT NULL AND end_date IS NOT NULL
+            AND start_date <= ${scheduled_date}::date
+            AND end_date   >= ${scheduled_date}::date)
+      )`
+  for (const b of blocks as Array<{ all_day: boolean; start_time: string | null; end_time: string | null; label: string | null; reason: string | null }>) {
+    if (b.reason && b.reason.startsWith('appt:')) continue
+    if (b.all_day) {
+      return { primary: null, secondary: null, error: 'This provider has blocked this entire day. Delete the block first or choose a different provider or date.', errorCode: 'blocked' }
+    }
+    if (!b.start_time || !b.end_time) continue
+    const bStart = hmsToMin(b.start_time)
+    const bEnd = hmsToMin(b.end_time)
+    if (newStart < bEnd && newEnd > bStart) {
+      const labelStr = b.label ? ` (${b.label})` : ''
+      return { primary: null, secondary: null, error: `This time falls inside a block on this provider's schedule${labelStr}. Delete the block first or choose a different time.`, errorCode: 'blocked' }
+    }
+  }
+
+  // Date-specific time_blocks. Recurring rows (days text, time_range
+  // text) are unstructured and not parsed here — tracked as follow-up.
+  const timeBlocks = await sql`
+    SELECT label, start_time::text AS start_time, end_time::text AS end_time
+    FROM time_blocks
+    WHERE provider_id = ${provider_id}::uuid
+      AND date = ${scheduled_date}::date
+      AND start_time IS NOT NULL AND end_time IS NOT NULL`
+  for (const tb of timeBlocks as Array<{ label: string | null; start_time: string; end_time: string }>) {
+    const tbStart = hmsToMin(tb.start_time)
+    const tbEnd = hmsToMin(tb.end_time)
+    if (newStart < tbEnd && newEnd > tbStart) {
+      const labelStr = tb.label ? ` (${tb.label})` : ''
+      return { primary: null, secondary: null, error: `This time falls inside a block on this provider's schedule${labelStr}. Delete the block first or choose a different time.`, errorCode: 'blocked' }
     }
   }
   if (DUAL_VISIT_TYPES.includes(visit_type)) {

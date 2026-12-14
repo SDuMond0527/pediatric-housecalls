@@ -1450,6 +1450,72 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // notification lookups can find this appointment via the shared ref code.
       const offerNotes = `Ref: ${offerRef}|From waitlist slot offer|Zip: ${entry?.zip || ''}`
 
+      // Block check for the slot-offer accept path. Same rule as
+      // /api/appointments POST (Sara 2026-12-14): a block on the
+      // provider's schedule means no booking during that time, period.
+      // Previously this path inserted raw with no overlap or block
+      // check, so a waitlist slot offer could land directly on top of
+      // a block the provider had set. If a conflict exists we return
+      // ok:false with a clear error and the slot_offer stays 'offered'
+      // so the parent can pick a different time.
+      const offerHmsToMin = (s: string) => {
+        const [h, m] = String(s).split(':').map(Number)
+        return h * 60 + (m || 0)
+      }
+      const offerDur = 60  // slot offers don't carry duration; default to 60min
+      const offerStart = offerHmsToMin(time24)
+      const offerEnd = offerStart + offerDur
+      const appts = await sql`
+        SELECT scheduled_time, COALESCE(duration_minutes, 60) AS duration_minutes
+        FROM appointments
+        WHERE provider_id = ${offer.provider_id}::uuid
+          AND scheduled_date = ${offer.offered_date}::date
+          AND status != 'cancelled'`
+      for (const row of appts as Array<{ scheduled_time: string; duration_minutes: number }>) {
+        const exStart = offerHmsToMin(String(row.scheduled_time))
+        const exEnd = exStart + (row.duration_minutes ?? 60)
+        if (offerStart < exEnd && offerEnd > exStart) {
+          return res.json({ ok: false, error: 'This provider already has another appointment at that time.' })
+        }
+      }
+      const blocksForOffer = await sql`
+        SELECT all_day, start_time::text AS start_time, end_time::text AS end_time, label, reason
+        FROM schedule_blocks
+        WHERE provider_id = ${offer.provider_id}::uuid
+          AND (
+            date = ${offer.offered_date}::date
+            OR (start_date IS NOT NULL AND end_date IS NOT NULL
+                AND start_date <= ${offer.offered_date}::date
+                AND end_date   >= ${offer.offered_date}::date)
+          )`
+      for (const b of blocksForOffer as Array<{ all_day: boolean; start_time: string | null; end_time: string | null; label: string | null; reason: string | null }>) {
+        if (b.reason && b.reason.startsWith('appt:')) continue
+        if (b.all_day) {
+          return res.json({ ok: false, error: 'This provider has blocked this entire day. Please pick a different slot.' })
+        }
+        if (!b.start_time || !b.end_time) continue
+        const bStart = offerHmsToMin(b.start_time)
+        const bEnd = offerHmsToMin(b.end_time)
+        if (offerStart < bEnd && offerEnd > bStart) {
+          const lbl = b.label ? ` (${b.label})` : ''
+          return res.json({ ok: false, error: `This time falls inside a block on the provider's schedule${lbl}.` })
+        }
+      }
+      const tbs = await sql`
+        SELECT label, start_time::text AS start_time, end_time::text AS end_time
+        FROM time_blocks
+        WHERE provider_id = ${offer.provider_id}::uuid
+          AND date = ${offer.offered_date}::date
+          AND start_time IS NOT NULL AND end_time IS NOT NULL`
+      for (const tb of tbs as Array<{ label: string | null; start_time: string; end_time: string }>) {
+        const tbStart = offerHmsToMin(tb.start_time)
+        const tbEnd = offerHmsToMin(tb.end_time)
+        if (offerStart < tbEnd && offerEnd > tbStart) {
+          const lbl = tb.label ? ` (${tb.label})` : ''
+          return res.json({ ok: false, error: `This time falls inside a block on the provider's schedule${lbl}.` })
+        }
+      }
+
       if (offerPracticeId) {
         // Raw INSERT — this path used to delegate to createAppointmentCore for
         // overlap + pairing logic, but that lived in api/lib/ which Vercel
