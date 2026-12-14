@@ -1940,7 +1940,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const today = easternDateStr()
       const whenStr = acceptedDate === today ? 'today' : `on ${acceptedDate}`
 
-      const isVirtual = bc.request_type !== 'In-person house call'
+      const isVirtual = bc.request_type !== 'In-person MD or NP house call'
 
       if (isVirtual) {
         const parentSms = `${practiceName}: Your appointment is confirmed. Log in to view details: ${PORTAL_URL}/family/login`

@@ -13,6 +13,7 @@ import { format } from 'date-fns'
 import type { Broadcast } from '../types'
 
 const REQUEST_TYPES = [
+  'In-person MD or NP house call',
   'MD/NP needed — virtual visit to go with CMA visit',
   'MD/NP needed — virtual visit screening for IV fluids',
   'CMA needed — in-home visit',
@@ -370,7 +371,7 @@ export function Broadcasts() {
       await createAppointmentWithOverlapRetry(
         {
           provider_id: provider.id,
-          visit_type: bc.visit_type || (bc.request_type === 'In-person house call' ? 'In-home sick visit' : 'Video telemedicine'),
+          visit_type: bc.visit_type || (bc.request_type === 'In-person MD or NP house call' ? 'In-home sick visit' : 'Video telemedicine'),
           zone: bc.patient_address || (bc as any).zone || 'Broadcast',
           scheduled_time: acceptTime,
           scheduled_date: acceptDate,
