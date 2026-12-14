@@ -1394,9 +1394,21 @@ export function BookVisit() {
       // they hadn't.
     }
 
+    // If the parent chose CMA + telemedicine but their zone has no active
+    // CMA, we redirect the waitlist to an in-person sick visit (Sara
+    // 2026-12-14). The CMA+tele waitlist is pointless — nobody would
+    // ever pick them up — and the parent is better served by a human
+    // clinician at the door. The note records the original ask so Pam
+    // knows what happened.
+    const isCmaRedirect = isCmaTelePair(booking.visitType) && !!booking.zone && cmaProvidersForZone.length === 0
+    const waitlistVisitType = isCmaRedirect ? 'In-home sick visit' : (booking.visitType || null)
+
     // Build waitlist notes from the ALREADY-COLLECTED intake data (not from a
     // separate waitlist form).
     const noteParts: string[] = []
+    if (isCmaRedirect) {
+      noteParts.push(`Original request: CMA + telemedicine — redirected to in-person since no CMA in ${booking.zone}`)
+    }
     noteParts.push(`Family: ${family.display_name || family.email}`)
     noteParts.push(`Email: ${family.email}`)
     if (effectivePhone) noteParts.push(`Phone: ${effectivePhone}`)
@@ -1422,8 +1434,14 @@ export function BookVisit() {
       // instead of falling back to a name-search that may not resolve
       // on brand-new families. Sara 2026-12-01.
       child_ids: booking.selectedChildIds,
-      visit_type: booking.visitType || null,
+      visit_type: waitlistVisitType,
       zip: booking.zip,
+      // Zone was previously dropped from the waitlist payload even
+      // though BookVisit already resolved zip → zone. That meant every
+      // waitlist entry landed with zone=NULL on the server, which broke
+      // admin-side CMA / zone matching on the waitlist queue. Sara
+      // 2026-12-14 (Ivey case).
+      zone: booking.zone || null,
       state: booking.state || null,
       preferred_time_window: waitlistTime || null,
       notes: noteParts.join(' | '),
@@ -3198,24 +3216,33 @@ export function BookVisit() {
           {!isCpr && booking.zone && !waitlistZones.includes(booking.zone) && !waitlistDone &&
            ((booking.date && zoneProviders.length > 0 && (noAvailableSlots || allSlotsBooked))
             || (cmaOnlyZone && cmaProvidersForZone.length > 0)
-            || (isCmaVisit && booking.date && zoneProviders.length === 0)) && (
+            || (isCmaVisit && booking.date && zoneProviders.length === 0)
+            || (isCmaVisit && cmaProvidersForZone.length === 0)) && (
             <div className="mb-4 space-y-2">
               {!cmaOnlyZone && (
                 <p className="text-[13px] font-semibold text-[#633806]">
-                  {isCmaVisit
-                    ? 'No in-home tech available on this date in your area.'
-                    : booking.provider && booking.provider !== '__first_available__'
-                      ? `No availability with ${booking.provider} on this date.`
-                      : 'No availability on this date.'}
+                  {isCmaVisit && cmaProvidersForZone.length === 0
+                    ? `CMA + telemedicine visits aren't available in ${booking.zone} right now. You can join the waitlist for an in-person sick visit with one of our providers instead.`
+                    : isCmaVisit
+                      ? 'No in-home tech available on this date in your area.'
+                      : booking.provider && booking.provider !== '__first_available__'
+                        ? `No availability with ${booking.provider} on this date.`
+                        : 'No availability on this date.'}
                 </p>
               )}
               <div className="flex gap-3 items-stretch">
                 {!cmaOnlyZone && (
                   <div className="flex-1 border border-[#FAC775] bg-[#FAEEDA] rounded-xl p-4 flex flex-col gap-3">
                     <div>
-                      <p className="text-[13px] font-semibold text-[#633806]">Join our waitlist</p>
+                      <p className="text-[13px] font-semibold text-[#633806]">
+                        {isCmaVisit && cmaProvidersForZone.length === 0
+                          ? 'Join the waitlist for an in-person sick visit'
+                          : 'Join our waitlist'}
+                      </p>
                       <p className="text-[12px] text-[#633806] mt-1 leading-relaxed">
-                        We'll reach out as soon as a spot opens up on your preferred date.
+                        {isCmaVisit && cmaProvidersForZone.length === 0
+                          ? "We'll put you on the waitlist for an in-person sick visit with one of our providers (MD or NP) and reach out as soon as a spot opens."
+                          : "We'll reach out as soon as a spot opens up on your preferred date."}
                       </p>
                     </div>
                     {/* Same fix as the other inline Join button — open
@@ -3225,7 +3252,9 @@ export function BookVisit() {
                       disabled={waitlistSubmitting || !(booking.phone || (family as any)?.phone)}
                       title={!(booking.phone || (family as any)?.phone) ? 'Add a phone number to your profile before joining the waitlist' : undefined}
                       className="mt-auto w-full py-2.5 bg-[#EF9F27] text-white rounded-xl text-[13px] font-semibold hover:bg-[#BA7517] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                      Join the waitlist
+                      {isCmaVisit && cmaProvidersForZone.length === 0
+                        ? 'Join the in-person waitlist'
+                        : 'Join the waitlist'}
                     </button>
                     {!(booking.phone || (family as any)?.phone) && (
                       <p className="mt-2 text-[12px] text-[#633806] leading-relaxed">
