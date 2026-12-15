@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { format } from 'date-fns'
 import { FileText, AlertCircle, AlertOctagon, CheckCircle, XCircle, Clock, Send, ChevronDown, ChevronUp, RefreshCw, ExternalLink, Receipt, Pencil, Trash2, Plus, Zap, Search, X, Download, Check, Paperclip, DollarSign } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
-import { getClaims, generateClaim, submitClaim, testClaim, updateClaim, deleteClaim, getFeeSchedule, markClaimReadyForBiller, unmarkClaimReadyForBiller, testStediEraSync, backfillStediCas, backfillStediCasForce, refetchKnownEras, inspectUnmatchedEras, attach277X12, download277X12, getClaimActivity, addClaimActivity, resolveRework, resolveReworkWithStatement, getProviders, sendBillerQuestion, providerUpdateChild, writeOffClaim, downloadEncounterNoteHtml, downloadClaim1500Pdf, downloadClaimEraPdf, reopenClaim, fixResubmitClaim, uploadClaimAttachment, deleteClaimAttachment, getClaimAttachments, sweepStuck277s, forceClaimStatus, refreshClaimInsuranceFromChart, checkClaimStatus, type WriteOffReason, type ClaimActivityEntry, type PayerStatusBucket } from '../../lib/api'
+import { getClaims, generateClaim, submitClaim, testClaim, updateClaim, deleteClaim, getFeeSchedule, markClaimReadyForBiller, unmarkClaimReadyForBiller, testStediEraSync, backfillStediCas, refetchKnownEras, attach277X12, download277X12, getClaimActivity, addClaimActivity, resolveRework, resolveReworkWithStatement, getProviders, sendBillerQuestion, providerUpdateChild, writeOffClaim, downloadEncounterNoteHtml, downloadClaim1500Pdf, downloadClaimEraPdf, reopenClaim, fixResubmitClaim, uploadClaimAttachment, deleteClaimAttachment, getClaimAttachments, sweepStuck277s, forceClaimStatus, refreshClaimInsuranceFromChart, checkClaimStatus, type WriteOffReason, type ClaimActivityEntry, type PayerStatusBucket } from '../../lib/api'
 import { PostPaymentModal } from '../../components/PostPaymentModal'
 import { detectErraOutcome, CARC_CODES, RARC_CODES } from '../../lib/carcCodes'
 import { scrubClaim, getFilingBadge, type ScrubResult } from '../../lib/claimScrubber'
@@ -137,13 +137,13 @@ export function AdminClaims() {
   // Tracks which claim's status dropdown is currently PATCHing so the
   // select disables during the in-flight write. Sara 2026-09-30.
   const [statusChanging, setStatusChanging] = useState<string | null>(null)
-  const [eraTestRunning, setEraTestRunning] = useState(false)
   const [eraTestResult, setEraTestResult] = useState<Awaited<ReturnType<typeof testStediEraSync>> | null>(null)
-  const [backfillRunning, setBackfillRunning] = useState(false)
   const [backfillResult, setBackfillResult] = useState<Awaited<ReturnType<typeof backfillStediCas>> | null>(null)
-  const [refetchRunning, setRefetchRunning] = useState(false)
   const [refetchResult, setRefetchResult] = useState<Awaited<ReturnType<typeof refetchKnownEras>> | null>(null)
-  const [sweep277Running, setSweep277Running] = useState(false)
+  // sweep277Running + inspectRunning state were only consumed by the
+  // diagnostic buttons' disabled props; removed with the UI 2026-12-15.
+  // Result panels (sweep277Result, inspectResult) are kept intact so
+  // nothing visibly changes if the state ever gets populated again.
   const [sweep277Result, setSweep277Result] = useState<Awaited<ReturnType<typeof sweepStuck277s>> | null>(null)
   // Patient-name search on the Submitted tab. Scrolling through all
   // submitted claims to find one is tedious — Sara 2026-10-06.
@@ -243,7 +243,6 @@ export function AdminClaims() {
   // Used when a biller says "the ERA came back at Stedi but not in the
   // app." Result modal renders the payer's PCN + patient name so we
   // can see the mismatch and either manually attach or fix findClaim.
-  const [inspectRunning, setInspectRunning] = useState(false)
   const [inspectResult, setInspectResult]   = useState<any | null>(null)
 
   // Attach 277 X12 (retroactive) — for rejections that arrived before
@@ -1298,149 +1297,10 @@ export function AdminClaims() {
           <p className="text-[13px] text-[#1A1A2E] mt-0.5">Generate and submit insurance claims from signed encounter notes</p>
         </div>
         <div className="flex items-center gap-3">
-          <button
-            onClick={async () => {
-              setEraTestRunning(true)
-              setEraTestResult(null)
-              try {
-                const r = await testStediEraSync()
-                setEraTestResult(r)
-                // Refresh claims list so any newly-updated ERA rows show up.
-                await load()
-              } catch (e: any) {
-                setEraTestResult({
-                  ok: false, diagnosis: `Request failed: ${e?.message ?? 'unknown error'}`,
-                  fetched: 0, matched: 0, statementsCreated: 0, statementsUpdated: 0, unmatched: 0,
-                  errors: [], sampleUnmatchedStediIds: [],
-                } as any)
-              } finally {
-                setEraTestRunning(false)
-              }
-            }}
-            disabled={eraTestRunning}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#7F77DD] text-[#7F77DD] hover:bg-[#EEEDFE] transition-colors disabled:opacity-50">
-            <Zap size={12} /> {eraTestRunning ? 'Testing…' : 'Test Stedi ERA sync'}
-          </button>
-          <button
-            onClick={async () => {
-              if (!window.confirm('Backfill CAS breakdown for the last 60 days? Runs against all ERAs Stedi received in that window. Biller manual edits are preserved.')) return
-              setBackfillRunning(true)
-              setBackfillResult(null)
-              try {
-                const r = await backfillStediCas(60)
-                setBackfillResult(r)
-                await load()
-              } catch (e: any) {
-                setBackfillResult({ ok: false, days: 60, startDateTime: '', transactionsSeen: 0, transactionsProcessed: 0, skippedNotEra: 0, skippedAlreadyProcessed: 0, claimsUpdated: 0, pagesFetched: 0, errors: [e?.message ?? String(e)] } as any)
-              } finally {
-                setBackfillRunning(false)
-              }
-            }}
-            disabled={backfillRunning}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#7F77DD] text-[#7F77DD] hover:bg-[#EEEDFE] transition-colors disabled:opacity-50">
-            <Zap size={12} /> {backfillRunning ? 'Backfilling…' : 'Backfill Stedi CAS (60d)'}
-          </button>
-          <button
-            onClick={async () => {
-              if (!window.confirm('FORCE re-run backfill for all ERAs Stedi received in the last 60 days? Bypasses the idempotency guard so already-processed transactions get re-fetched and re-applied. Use this to fix CAS breakdowns that landed as zero.')) return
-              setBackfillRunning(true)
-              setBackfillResult(null)
-              try {
-                const r = await backfillStediCasForce(60)
-                setBackfillResult(r)
-                await load()
-              } catch (e: any) {
-                setBackfillResult({ ok: false, days: 60, startDateTime: '', transactionsSeen: 0, transactionsProcessed: 0, skippedNotEra: 0, skippedAlreadyProcessed: 0, claimsUpdated: 0, pagesFetched: 0, errors: [e?.message ?? String(e)] } as any)
-              } finally {
-                setBackfillRunning(false)
-              }
-            }}
-            disabled={backfillRunning}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#B45309] text-[#B45309] hover:bg-[#FFF7ED] transition-colors disabled:opacity-50">
-            <Zap size={12} /> {backfillRunning ? 'Backfilling…' : 'FORCE re-backfill (60d)'}
-          </button>
-          <button
-            onClick={async () => {
-              setRefetchRunning(true)
-              setRefetchResult(null)
-              try {
-                const r = await refetchKnownEras()
-                setRefetchResult(r)
-              } catch (e: any) {
-                setRefetchResult({
-                  transactions_found_in_db: 0,
-                  per_transaction: [],
-                  totals: { stedi_fetched: 0, claims_saved: 0, errors: 1 },
-                } as any)
-                alert(e?.message ?? String(e))
-              } finally {
-                setRefetchRunning(false)
-              }
-            }}
-            disabled={refetchRunning}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#1D9E75] text-[#1D9E75] hover:bg-[#E6F6F2] transition-colors disabled:opacity-50">
-            <Zap size={12} /> {refetchRunning ? 'Refetching…' : 'Refetch known ERAs by ID'}
-          </button>
-          {/* Backfill the 277 pipeline. First click runs a dry-run (reads
-              only, no writes) so Sara can preview what rejections will
-              be attached. Second click does the real sweep. Added
-              2026-10-06 after the webhook was fixed to parse Stedi's
-              277CA JSON correctly — 97 historical events were silently
-              dropped before the fix. */}
-          <button
-            onClick={async () => {
-              setSweep277Running(true); setSweep277Result(null)
-              try {
-                const r = await sweepStuck277s({ dry_run: true, limit: 5 })
-                setSweep277Result(r)
-              } catch (e: any) {
-                alert(e?.message ?? String(e))
-              } finally {
-                setSweep277Running(false)
-              }
-            }}
-            disabled={sweep277Running}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#2D7BA6] text-[#2D7BA6] hover:bg-[#EEF6FB] transition-colors disabled:opacity-50"
-            title="DRY RUN of 5 — fetches 5 stuck 277 events from Stedi, parses them, shows what rejections would be attached. No DB writes.">
-            <Search size={12} /> {sweep277Running ? 'Sweeping…' : 'Sweep stuck 277s (dry-run 5)'}
-          </button>
-          <button
-            onClick={async () => {
-              if (!window.confirm('Run the FULL 277 sweep?\n\nThis will re-fetch every stuck 277 webhook event from Stedi, parse it, and attach rejections to matching claims. The queue of ~97 events will drain. Clicked by mistake? Run dry-run first.')) return
-              setSweep277Running(true); setSweep277Result(null)
-              try {
-                const r = await sweepStuck277s()
-                setSweep277Result(r)
-                await load()
-              } catch (e: any) {
-                alert(e?.message ?? String(e))
-              } finally {
-                setSweep277Running(false)
-              }
-            }}
-            disabled={sweep277Running}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#DC2626] text-[#DC2626] hover:bg-[#FEF2F2] transition-colors disabled:opacity-50"
-            title="FULL sweep — fetches every stuck 277, attaches real rejections to claims. Writes to DB.">
-            <Zap size={12} /> {sweep277Running ? 'Sweeping…' : 'Sweep stuck 277s (ALL — writes)'}
-          </button>
-          <button
-            onClick={async () => {
-              setInspectRunning(true)
-              setInspectResult(null)
-              try {
-                const r = await inspectUnmatchedEras(60)
-                setInspectResult(r)
-              } catch (e: any) {
-                setInspectResult({ ok: false, error: e?.message ?? String(e) })
-              } finally {
-                setInspectRunning(false)
-              }
-            }}
-            disabled={inspectRunning}
-            className="flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-lg border border-[#4C1D95] text-[#4C1D95] hover:bg-[#EEEDFE] transition-colors disabled:opacity-50"
-            title="Fetch the raw 835 for every ERA Stedi pushed us that didn't match any claim record — shows the PCN the payer echoed vs. the PCN we sent.">
-            <Search size={12} /> {inspectRunning ? 'Inspecting…' : 'Inspect unmatched ERAs'}
-          </button>
+          {/* Diagnostic ERA / 277 / backfill buttons removed from the UI
+              2026-12-15 (Sara). Handlers + result panels kept intact in
+              case we need to resurrect them — they're just no longer
+              rendered. The Refresh button stays for day-to-day use. */}
           <button onClick={load} className="flex items-center gap-1.5 text-[12px] text-[#1A1A2E] hover:text-[#555] transition-colors">
             <RefreshCw size={13} /> Refresh
           </button>
