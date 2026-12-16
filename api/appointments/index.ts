@@ -181,6 +181,35 @@ async function createAppointmentCore(
       return { primary: null, secondary: null, error: `This time falls inside a block on this provider's schedule${labelStr}. Delete the block first or choose a different time.`, errorCode: 'blocked' }
     }
   }
+
+  // 4) zone_restrictions. "In zone X this provider only sees patients
+  //    between H1 and H2." Same unoverridable class as blocks — it's a
+  //    provider-authored working-hours declaration for a specific zone.
+  //    Only enforced when the booking carries a zone (in-home visits).
+  //    Tele visits send no zone so this check is a no-op for them.
+  //    Sara 2026-12-16: the Availability page has written to this table
+  //    for months but no booking path ever read it, so providers who
+  //    set "Charlotte: 8a–noon" were still being booked at 3p.
+  if (zone) {
+    const zoneRestrictions = await sql`
+      SELECT start_time::text AS start_time, end_time::text AS end_time
+      FROM zone_restrictions
+      WHERE provider_id = ${provider_id}::uuid AND zone = ${zone}`
+    for (const zr of zoneRestrictions as Array<{ start_time: string | null; end_time: string | null }>) {
+      if (!zr.start_time || !zr.end_time) continue
+      const zrStart = hmsToMin(zr.start_time)
+      const zrEnd = hmsToMin(zr.end_time)
+      if (zrEnd <= zrStart) continue
+      if (newStart < zrStart || newEnd > zrEnd) {
+        return {
+          primary: null,
+          secondary: null,
+          error: `This provider only sees patients in ${zone} between ${zr.start_time} and ${zr.end_time}. Please pick a time inside that window or choose a different provider.`,
+          errorCode: 'zone_restricted',
+        }
+      }
+    }
+  }
   if (DUAL_VISIT_TYPES.includes(visit_type)) {
     let state = bodyState
     if (!state && zone) {
