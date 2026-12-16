@@ -84,8 +84,9 @@ export interface TimeBlock {
   id: string
   provider_id: string
   label: string
-  days: string
-  time_range: string
+  days: string | null
+  time_range: string | null
+  days_of_week: number[] | null
   date: string | null
   start_time: string | null
   end_time: string | null
