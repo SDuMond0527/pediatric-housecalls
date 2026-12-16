@@ -46,7 +46,7 @@ const DEFAULT_END = '17:00'
 const ALL_TIMES: string[] = (() => {
   const times: string[] = []
   for (let h = 6; h <= 23; h++) {
-    for (let m = 0; m < 60; m += 30) {
+    for (let m = 0; m < 60; m += 15) {
       if (h === 23 && m > 0) break
       const ampm = h >= 12 ? 'PM' : 'AM'
       const h12 = h % 12 || 12

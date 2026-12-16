@@ -165,14 +165,24 @@ async function createAppointmentCore(
     }
   }
 
-  // Date-specific time_blocks. Recurring rows (days text, time_range
-  // text) are unstructured and not parsed here — tracked as follow-up.
+  // time_blocks covers two row shapes:
+  //   1) Date-specific: date column matches the booking date.
+  //   2) Structured recurring: days_of_week array contains the booking
+  //      date's day-of-week (0=Sun..6=Sat). Rows that only carry the
+  //      legacy free-text days / time_range columns (no days_of_week)
+  //      are intentionally skipped — the Availability UI flags those
+  //      as "Not enforced — re-add" so the provider reauthors them in
+  //      the structured picker. Sara 2026-12-16.
   const timeBlocks = await sql`
     SELECT label, start_time::text AS start_time, end_time::text AS end_time
     FROM time_blocks
     WHERE provider_id = ${provider_id}::uuid
-      AND date = ${scheduled_date}::date
-      AND start_time IS NOT NULL AND end_time IS NOT NULL`
+      AND start_time IS NOT NULL AND end_time IS NOT NULL
+      AND (
+        date = ${scheduled_date}::date
+        OR (days_of_week IS NOT NULL
+            AND EXTRACT(DOW FROM ${scheduled_date}::date)::int = ANY(days_of_week))
+      )`
   for (const tb of timeBlocks as Array<{ label: string | null; start_time: string; end_time: string }>) {
     const tbStart = hmsToMin(tb.start_time)
     const tbEnd = hmsToMin(tb.end_time)

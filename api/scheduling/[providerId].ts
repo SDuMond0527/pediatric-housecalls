@@ -55,11 +55,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 AND start_date <= ${date}::date
                 AND end_date   >= ${date}::date)
           )`,
+    // Two kinds of time_blocks to honor:
+    //   1) Date-specific: date column matches the booking date.
+    //   2) Structured recurring: days_of_week array contains the booking
+    //      date's day-of-week (0=Sun..6=Sat). The EXTRACT(DOW ...) call
+    //      operates on the date column and returns the same 0..6 range.
+    //      Old free-text recurring rows (days / time_range text, no
+    //      days_of_week) are skipped by design — they were never parseable
+    //      and the Availability UI now flags them as "not enforced".
     sql`SELECT start_time::text AS start_time, end_time::text AS end_time
         FROM time_blocks
         WHERE provider_id = ${providerId}::uuid
-          AND date = ${date}::date
-          AND start_time IS NOT NULL AND end_time IS NOT NULL`,
+          AND start_time IS NOT NULL AND end_time IS NOT NULL
+          AND (
+            date = ${date}::date
+            OR (days_of_week IS NOT NULL
+                AND EXTRACT(DOW FROM ${date}::date)::int = ANY(days_of_week))
+          )`,
     // zone_restrictions: provider-level "In zone X I only see patients
     // between H1 and H2." Only consulted when the parent has told us
     // what zone this booking is for (in-home visits). Tele visits don't
