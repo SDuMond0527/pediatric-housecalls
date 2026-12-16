@@ -82,9 +82,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (zone && !role && !name && !names) {
+    // Optional visit_type filter — mirrors the state-branch fix in
+    // c794fca. When the caller is loading the in-home provider picker
+    // for a specific visit type, exclude anyone whose
+    // visit_type_availability for that type is NOT active. Prevents the
+    // same Schaefer-class UX trap on the in-home path: provider
+    // toggles the visit type off, but their row still shows up in the
+    // zone picker, parent picks them, booking POST rejects with the
+    // c794fca visit-type gate. Downstream POST still catches it either
+    // way — this just hides them from the list up front.
+    const visitType = String((req.query.visit_type as string | undefined) ?? '').trim() || null
     const rows = await sql`
       SELECT p.* FROM providers p
-      WHERE p.is_active = true AND p.role != 'admin' AND ${zone} = ANY(p.zones) AND p.practice_id = ${practiceId}::uuid
+      WHERE p.is_active = true
+        AND p.role != 'admin'
+        AND ${zone} = ANY(p.zones)
+        AND p.practice_id = ${practiceId}::uuid
+        AND (
+          ${visitType}::text IS NULL
+          OR EXISTS (
+            SELECT 1 FROM visit_type_availability vta
+            WHERE vta.provider_id = p.id
+              AND vta.visit_type = ${visitType}
+              AND vta.is_active = true
+          )
+        )
       ORDER BY p.name`
     return res.json(rows)
   }

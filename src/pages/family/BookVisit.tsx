@@ -610,7 +610,10 @@ export function BookVisit() {
     } else if (!isIv) {
       const capturedZone = booking.zone
       fetches.push(
-        getProvidersByZone(capturedZone)
+        // Pass visit_type so the zone picker also excludes providers
+        // whose visit_type_availability for this type is toggled off —
+        // mirrors the state-branch fix in c794fca. Sara 2026-12-16.
+        getProvidersByZone(capturedZone, booking.visitType)
           .then(providers => setRegularZoneProviders(
             providers
               .filter((p: any) => p.role !== 'RN' && p.role !== 'CMA')
@@ -1188,7 +1191,7 @@ export function BookVisit() {
   // Sara 2026-10-06.
   async function findMdSickFallback(date: string, zone: string) {
     if (!date || !zone) return
-    const mdRows = await getProvidersByZone(zone).catch(() => [])
+    const mdRows = await getProvidersByZone(zone, 'In-home sick visit').catch(() => [])
     const mdFiltered = (mdRows ?? []).filter((p: any) => p.role !== 'RN' && p.role !== 'CMA')
     if (mdFiltered.length === 0) return
 

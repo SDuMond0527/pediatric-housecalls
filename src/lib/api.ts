@@ -1567,8 +1567,11 @@ export const deletePracticeVisitType = (id: string) =>
 export const patchPracticeVisitType = (id: string, fields: Record<string, unknown>) =>
   apiFetch<any>('/api/admin/practice-visit-types', { method: 'PATCH', body: JSON.stringify({ id, ...fields }) })
 
-export const getProvidersByZone = (zone: string) =>
-  publicFetch<any[]>(`/api/providers?zone=${encodeURIComponent(zone)}`)
+export const getProvidersByZone = (zone: string, visit_type?: string) =>
+  publicFetch<any[]>(
+    `/api/providers?zone=${encodeURIComponent(zone)}` +
+    (visit_type ? `&visit_type=${encodeURIComponent(visit_type)}` : '')
+  )
 
 export const getOnCallSchedule = (params?: { start?: string; end?: string }) =>
   apiFetch<any[]>(`/api/on-call-schedule${params ? '?' + new URLSearchParams(params as Record<string, string>) : ''}`)
