@@ -1585,8 +1585,11 @@ export const claimShift = (date: string, state: string, startTime?: string, endT
 export const updateShiftTimes = (id: string, startTime: string, endTime: string) =>
   apiFetch<any>('/api/on-call-schedule', { method: 'PATCH', body: JSON.stringify({ id, start_time: startTime, end_time: endTime }) })
 
-export const getProvidersByState = (state: string) =>
-  publicFetch<any[]>(`/api/providers?state=${encodeURIComponent(state)}`)
+export const getProvidersByState = (state: string, visit_type?: string) =>
+  publicFetch<any[]>(
+    `/api/providers?state=${encodeURIComponent(state)}` +
+    (visit_type ? `&visit_type=${encodeURIComponent(visit_type)}` : '')
+  )
 
 export const getNoteTemplates = () =>
   apiFetch<any[]>('/api/note-templates')

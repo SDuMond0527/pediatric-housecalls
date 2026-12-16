@@ -571,7 +571,12 @@ export function BookVisit() {
     if (isTele) {
       if (!booking.state) { setRegularZoneProviders([]); return }
       setProvidersLoading(true)
-      getProvidersByState(booking.state)
+      // Pass visit_type so the server also excludes providers whose
+      // visit_type_availability for this type is toggled off — fixes
+      // the Schaefer case where she had Video telemedicine off but
+      // was still showing up in the parent's picker because this
+      // endpoint only filtered on state + role. Sara 2026-12-16.
+      getProvidersByState(booking.state, booking.visitType)
         .then(providers => setRegularZoneProviders(
           providers.map((p: any) => ({
             name: p.name, role: p.role, initials: p.initials,

@@ -1,4 +1,4 @@
-// Service worker — deliberate passthrough. Version: 2026-12-15-hide-claims-diagnostic-buttons
+// Service worker — deliberate passthrough. Version: 2026-12-16-visit-type-gate-on-booking
 //
 // Prior versions of this file cached fetched responses in a fixed cache named
 // 'phc-v1' and served them as fallback on network failure. Because the cache

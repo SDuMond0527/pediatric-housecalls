@@ -90,9 +90,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (state && !role && !name && !names) {
+    // Optional visit_type filter — when the caller is loading providers
+    // for a specific visit type (e.g. "Video telemedicine"), exclude
+    // anyone whose visit_type_availability row for that type is NOT
+    // active. Fixes the 2026-12-16 Schaefer case: her Video telemedicine
+    // was toggled off but she still appeared in the parent's provider
+    // picker because this query only filtered on is_active + state +
+    // role, ignoring the per-provider per-visit-type gate.
+    const visitType = String((req.query.visit_type as string | undefined) ?? '').trim() || null
     const rows = await sql`
       SELECT * FROM providers
-      WHERE is_active = true AND role IN ('MD', 'PNP') AND ${state} = ANY(states) AND practice_id = ${practiceId}::uuid
+      WHERE is_active = true
+        AND role IN ('MD', 'PNP')
+        AND ${state} = ANY(states)
+        AND practice_id = ${practiceId}::uuid
+        AND (
+          ${visitType}::text IS NULL
+          OR EXISTS (
+            SELECT 1 FROM visit_type_availability vta
+            WHERE vta.provider_id = providers.id
+              AND vta.visit_type = ${visitType}
+              AND vta.is_active = true
+          )
+        )
       ORDER BY name`
     return res.json(rows)
   }

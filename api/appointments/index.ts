@@ -74,6 +74,29 @@ async function createAppointmentCore(
     }
   }
 
+  // Provider-offers-this-visit-type gate. Reject if the chosen
+  // provider has a visit_type_availability row for this visit type
+  // with is_active=false — that's the provider saying "I don't do
+  // this visit type right now." Unoverridable by allow_overlap
+  // because that override is for schedule conflicts, not visit-type
+  // eligibility. Sara 2026-12-16: Sara Schaefer had Video telemedicine
+  // toggled off but two patients still booked tele visits because
+  // getProvidersByState showed her AND the booking POST had no gate.
+  if (visit_type) {
+    const [vta] = await sql`
+      SELECT is_active FROM visit_type_availability
+      WHERE provider_id = ${provider_id}::uuid AND visit_type = ${visit_type}
+      LIMIT 1`
+    if (vta && (vta as any).is_active === false) {
+      return {
+        primary: null,
+        secondary: null,
+        error: `This provider doesn't offer ${visit_type} right now. Please choose a different provider or visit type.`,
+        errorCode: 'visit_type_not_offered',
+      }
+    }
+  }
+
   // Overlap + block checks. Split into two sections so the admin
   // override (allow_overlap=true) can still intentionally double-book
   // a time slot — BUT can never override a block the provider set.
