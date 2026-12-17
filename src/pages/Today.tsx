@@ -166,6 +166,7 @@ export function Today() {
   })
   const [addCustomTime, setAddCustomTime] = useState('')
   const [addSubmitting, setAddSubmitting] = useState(false)
+  const [addSubmittingSkip, setAddSubmittingSkip] = useState(false)
   const [allProviders, setAllProviders] = useState<{ id: string; name: string }[]>([])
   const [addForProviderId, setAddForProviderId] = useState('')
 
@@ -637,7 +638,7 @@ export function Today() {
     }))
   }
 
-  async function submitAdd() {
+  async function submitAdd(skipNotification = false) {
     const effectiveTime = addForm.time === '__custom__' ? addCustomTime : addForm.time
     if (!provider || !addForm.date || !effectiveTime || !addForm.visitType) return
 
@@ -688,7 +689,7 @@ export function Today() {
         : null
       if (missing) { alert(`${missing} is required for a new patient.`); return }
     }
-    setAddSubmitting(true)
+    if (skipNotification) setAddSubmittingSkip(true); else setAddSubmitting(true)
 
     const time24 = parseTime(effectiveTime)
 
@@ -774,7 +775,7 @@ export function Today() {
     } catch (e: any) {
       console.error('[Today submitAdd] child save failed:', e)
       alert(`Couldn't save patient info: ${e?.message ?? 'unknown error'}. Appointment NOT created.`)
-      setAddSubmitting(false)
+      if (skipNotification) setAddSubmittingSkip(false); else setAddSubmitting(false)
       return
     }
 
@@ -798,21 +799,23 @@ export function Today() {
       msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
     )
 
-    setAddSubmitting(false)
+    if (skipNotification) setAddSubmittingSkip(false); else setAddSubmitting(false)
     setAdding(false)
     setNewChild(emptyChild())
     fetchAppts()
 
-    invokeNotifications({
-      type: 'appointment_added',
-      providerId,
-      providerName: assignedProvider?.name || provider.name,
-      visitType: addForm.visitType,
-      zone: addForm.zone || addForm.address || 'Unspecified',
-      date: addForm.date,
-      time: effectiveTime,
-      parentEmail: addForm.email || null,
-    }).catch(() => {})
+    if (!skipNotification) {
+      invokeNotifications({
+        type: 'appointment_added',
+        providerId,
+        providerName: assignedProvider?.name || provider.name,
+        visitType: addForm.visitType,
+        zone: addForm.zone || addForm.address || 'Unspecified',
+        date: addForm.date,
+        time: effectiveTime,
+        parentEmail: addForm.email || null,
+      }).catch(() => {})
+    }
   }
 
   async function confirmCancel() {
@@ -2271,8 +2274,11 @@ export function Today() {
             </div>
 
             <div className="flex gap-2">
-              <Button variant="secondary" className="flex-1" onClick={() => setAdding(false)}>Cancel</Button>
-              <Button variant="teal" className="flex-1" disabled={!addForm.date || !(addForm.time === '__custom__' ? addCustomTime : addForm.time)} loading={addSubmitting} onClick={submitAdd}>
+              <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
+              <Button variant="secondary" disabled={!addForm.date || !(addForm.time === '__custom__' ? addCustomTime : addForm.time) || addSubmitting} loading={addSubmittingSkip} onClick={() => submitAdd(true)}>
+                Skip notifications
+              </Button>
+              <Button variant="teal" className="flex-1" disabled={!addForm.date || !(addForm.time === '__custom__' ? addCustomTime : addForm.time) || addSubmittingSkip} loading={addSubmitting} onClick={() => submitAdd(false)}>
                 <CheckCircle2 size={14} /> Add to schedule
               </Button>
             </div>
