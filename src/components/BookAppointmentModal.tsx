@@ -36,6 +36,7 @@ export function BookAppointmentModal({ child, onClose, onBooked }: Props) {
     symptoms: '',
   })
   const [submitting, setSubmitting] = useState(false)
+  const [submittingSkip, setSubmittingSkip] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const isDual = DUAL_PROVIDER_TYPES.includes(form.visit_type as any)
@@ -66,8 +67,7 @@ export function BookAppointmentModal({ child, onClose, onBooked }: Props) {
     return `${String(hour).padStart(2, '0')}:${String(m).padStart(2, '0')}`
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  async function doBook(skipNotification: boolean) {
     if (!form.provider_id || !form.visit_type || !form.scheduled_date || !form.scheduled_time || !form.zone) {
       setError('Please fill in all fields.')
       return
@@ -76,12 +76,9 @@ export function BookAppointmentModal({ child, onClose, onBooked }: Props) {
       setError(`Please select the ${secondLabel} for this visit.`)
       return
     }
-    setSubmitting(true)
+    if (skipNotification) setSubmittingSkip(true); else setSubmitting(true)
     setError(null)
     try {
-      // Pass practice-configured duration so the server honors
-      // practice_visit_types.duration_minutes instead of falling back
-      // to a hardcoded map.
       const visitDur = visitTypes.find(vt => vt.visit_type === form.visit_type)?.duration_minutes ?? null
       const base = {
         visit_type: form.visit_type,
@@ -101,19 +98,24 @@ export function BookAppointmentModal({ child, onClose, onBooked }: Props) {
         },
         msg => window.confirm(`${msg}\n\nOK to double-book this provider?`),
       )
-      // Notify primary provider
-      const primaryId = appt.primary?.id ?? appt.id
-      await invokeNotifications({ type: 'chart_booked', appointmentId: primaryId })
-      // Notify secondary provider if dual booking
-      if (appt.secondary?.id) {
-        await invokeNotifications({ type: 'chart_booked', appointmentId: appt.secondary.id })
+      if (!skipNotification) {
+        const primaryId = appt.primary?.id ?? appt.id
+        await invokeNotifications({ type: 'chart_booked', appointmentId: primaryId })
+        if (appt.secondary?.id) {
+          await invokeNotifications({ type: 'chart_booked', appointmentId: appt.secondary.id })
+        }
       }
       onBooked()
     } catch (e: any) {
       setError(e.message ?? 'Failed to book appointment')
     } finally {
-      setSubmitting(false)
+      if (skipNotification) setSubmittingSkip(false); else setSubmitting(false)
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    doBook(false)
   }
 
   const childName = [child?.first_name, child?.last_name].filter(Boolean).join(' ')
@@ -238,7 +240,10 @@ export function BookAppointmentModal({ child, onClose, onBooked }: Props) {
 
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-            <Button type="submit" size="sm" loading={submitting}>
+            <Button type="button" variant="secondary" size="sm" disabled={submitting} loading={submittingSkip} onClick={() => doBook(true)}>
+              Add to schedule but skip notifications
+            </Button>
+            <Button type="submit" size="sm" loading={submitting} disabled={submittingSkip}>
               <CalendarPlus size={13} className="mr-1.5" /> Book &amp; send confirmation
             </Button>
           </div>
