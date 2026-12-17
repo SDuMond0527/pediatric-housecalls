@@ -46,7 +46,7 @@ const DEFAULT_END = '17:00'
 const ALL_TIMES: string[] = (() => {
   const times: string[] = []
   for (let h = 6; h <= 23; h++) {
-    for (let m = 0; m < 60; m += 15) {
+    for (let m = 0; m < 60; m += 30) {
       if (h === 23 && m > 0) break
       const ampm = h >= 12 ? 'PM' : 'AM'
       const h12 = h % 12 || 12
@@ -133,9 +133,9 @@ export function Availability() {
   const [newVtRest, setNewVtRest] = useState({ visit_type: '', start: '8:00 AM', end: '5:00 PM' })
   const [newBlock, setNewBlock] = useState<{
     label: string; blockType: 'recurring' | 'date'
-    daysOfWeek: number[]
+    days: string; time_range: string
     date: string; start: string; end: string
-  }>({ label: '', blockType: 'recurring', daysOfWeek: [1, 2, 3, 4, 5], date: '', start: '8:00 AM', end: '5:00 PM' })
+  }>({ label: '', blockType: 'recurring', days: 'Mon–Fri', time_range: '3:30–4:00 PM', date: '', start: '8:00 AM', end: '5:00 PM' })
   const [newOverride, setNewOverride] = useState({
     date: '',
     start: '8:00 AM',
@@ -282,15 +282,14 @@ export function Availability() {
   async function addTimeBlock() {
     if (!viewingProviderId || !newBlock.label) return
     if (newBlock.blockType === 'date' && !newBlock.date) return
-    if (newBlock.blockType === 'recurring' && newBlock.daysOfWeek.length === 0) return
     try {
       const payload = newBlock.blockType === 'date'
         ? { provider_id: viewingProviderId, label: newBlock.label, date: newBlock.date, start_time: fmt12to24(newBlock.start), end_time: fmt12to24(newBlock.end) }
-        : { provider_id: viewingProviderId, label: newBlock.label, days_of_week: newBlock.daysOfWeek, start_time: fmt12to24(newBlock.start), end_time: fmt12to24(newBlock.end) }
+        : { provider_id: viewingProviderId, label: newBlock.label, days: newBlock.days, time_range: newBlock.time_range }
       const data = await createTimeBlock(payload)
       if (data) setTimeBlocks(prev => [...prev, data as TimeBlock])
       setBlockModal(false)
-      setNewBlock({ label: '', blockType: 'recurring', daysOfWeek: [1, 2, 3, 4, 5], date: '', start: '8:00 AM', end: '5:00 PM' })
+      setNewBlock({ label: '', blockType: 'recurring', days: 'Mon–Fri', time_range: '3:30–4:00 PM', date: '', start: '8:00 AM', end: '5:00 PM' })
     } catch (e) {
       alert('Failed to save time block: ' + (e instanceof Error ? e.message : 'Unknown error'))
     }
@@ -507,31 +506,18 @@ export function Availability() {
           <div className="font-display text-[16px] font-medium text-[#1A1A2E] mb-1">Time blocks</div>
           <p className="text-[13px] text-[#555] mb-4 leading-relaxed">Block times that should never be bookable — either recurring (e.g. school pickup) or a one-time date.</p>
           <div className="space-y-2">
-            {timeBlocks.map(b => {
-              const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-              const hasStructuredRecurring = !b.date && Array.isArray(b.days_of_week) && b.days_of_week.length > 0 && b.start_time && b.end_time
-              return (
-                <div key={b.id} className="flex items-center justify-between bg-[#FCEBEB] border border-[#F09595] rounded-lg px-3 py-2.5">
-                  {b.date ? (
-                    <span className="text-[12px] text-[#791F1F]">
+            {timeBlocks.map(b => (
+              <div key={b.id} className="flex items-center justify-between bg-[#FCEBEB] border border-[#F09595] rounded-lg px-3 py-2.5">
+                {b.date
+                  ? <span className="text-[12px] text-[#791F1F]">
                       <strong>{b.label}</strong> · {format(parseISO(b.date.split('T')[0]), 'EEE MMM d')}
                       {b.start_time && b.end_time ? ` · ${fmt24to12(b.start_time)} – ${fmt24to12(b.end_time)}` : ''}
                     </span>
-                  ) : hasStructuredRecurring ? (
-                    <span className="text-[12px] text-[#791F1F]">
-                      <strong>{b.label}</strong> · {b.days_of_week!.slice().sort((a, c) => a - c).map(d => DAY_NAMES[d]).join(', ')}
-                      {' '}· {fmt24to12(b.start_time!)} – {fmt24to12(b.end_time!)}
-                    </span>
-                  ) : (
-                    <span className="text-[12px] text-[#791F1F]">
-                      <strong>{b.label}</strong> · {b.days} · {b.time_range}
-                      <span className="ml-2 text-[10px] font-medium text-[#555] uppercase tracking-wider">Not enforced — re-add</span>
-                    </span>
-                  )}
-                  <button onClick={() => removeBlock(b.id)} className="p-1 rounded hover:bg-[#F09595]/20 text-[#791F1F]"><X size={13} /></button>
-                </div>
-              )
-            })}
+                  : <span className="text-[12px] text-[#791F1F]"><strong>{b.label}</strong> · {b.days} · {b.time_range}</span>
+                }
+                <button onClick={() => removeBlock(b.id)} className="p-1 rounded hover:bg-[#F09595]/20 text-[#791F1F]"><X size={13} /></button>
+              </div>
+            ))}
           </div>
           <Button variant="secondary" size="sm" className="mt-3" onClick={() => setBlockModal(true)}>
             <Plus size={13} /> Add time block
@@ -853,26 +839,14 @@ export function Availability() {
           {newBlock.blockType === 'recurring' ? (
             <>
               <div>
-                <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-2">Days</label>
-                <div className="flex gap-1">
-                  {(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const).map((d, idx) => {
-                    const on = newBlock.daysOfWeek.includes(idx)
-                    return (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setNewBlock(p => ({
-                          ...p,
-                          daysOfWeek: on
-                            ? p.daysOfWeek.filter(n => n !== idx)
-                            : [...p.daysOfWeek, idx].sort((a, c) => a - c),
-                        }))}
-                        className={`flex-1 py-2 rounded-lg border-2 text-[12px] font-medium transition-all ${on ? 'border-[#1A1A2E] bg-[#1A1A2E] text-white' : 'border-[#E8E8E4] text-[#555]'}`}>
-                        {d}
-                      </button>
-                    )
-                  })}
-                </div>
+                <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Days</label>
+                <input value={newBlock.days} onChange={e => setNewBlock(p => ({ ...p, days: e.target.value }))}
+                  className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans" placeholder="e.g. Mon–Fri" />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">Time range</label>
+                <input value={newBlock.time_range} onChange={e => setNewBlock(p => ({ ...p, time_range: e.target.value }))}
+                  className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans" placeholder="e.g. 3:30–4:00 PM" />
               </div>
             </>
           ) : (
@@ -884,28 +858,28 @@ export function Availability() {
                   onChange={e => setNewBlock(p => ({ ...p, date: e.target.value }))}
                   className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans" />
               </div>
+              <div className="flex gap-3">
+                <div className="flex-1">
+                  <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">From</label>
+                  <select value={newBlock.start} onChange={e => setNewBlock(p => ({ ...p, start: e.target.value }))}
+                    className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans">
+                    {TIME_OPTIONS_START.map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div className="flex-1">
+                  <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">To</label>
+                  <select value={newBlock.end} onChange={e => setNewBlock(p => ({ ...p, end: e.target.value }))}
+                    className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans">
+                    {TIME_OPTIONS_END.map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+              </div>
             </>
           )}
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">From</label>
-              <select value={newBlock.start} onChange={e => setNewBlock(p => ({ ...p, start: e.target.value }))}
-                className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans">
-                {TIME_OPTIONS_START.map(t => <option key={t}>{t}</option>)}
-              </select>
-            </div>
-            <div className="flex-1">
-              <label className="text-[11px] font-medium text-[#555] uppercase tracking-wider block mb-1">To</label>
-              <select value={newBlock.end} onChange={e => setNewBlock(p => ({ ...p, end: e.target.value }))}
-                className="w-full px-3 py-2 border border-[#E8E8E4] rounded-lg text-sm font-sans">
-                {TIME_OPTIONS_END.map(t => <option key={t}>{t}</option>)}
-              </select>
-            </div>
-          </div>
           <div className="flex gap-2 pt-1">
             <Button variant="secondary" size="sm" onClick={() => setBlockModal(false)}>Cancel</Button>
             <Button variant="primary" size="sm"
-              disabled={!newBlock.label || (newBlock.blockType === 'date' && !newBlock.date) || (newBlock.blockType === 'recurring' && newBlock.daysOfWeek.length === 0)}
+              disabled={!newBlock.label || (newBlock.blockType === 'date' && !newBlock.date)}
               onClick={addTimeBlock}>
               Add block
             </Button>

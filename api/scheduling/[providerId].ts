@@ -15,7 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const sql = neon(process.env.DATABASE_URL!)
   const { providerId } = req.query as { providerId: string }
-  const { date, visit_type, zone } = req.query as Record<string, string>
+  const { date, visit_type } = req.query as Record<string, string>
 
   if (!date) return res.status(400).json({ error: 'date is required' })
 
@@ -34,7 +34,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
   }
 
-  const [overrideRows, visitTypeRows, bookedRows, scheduleBlockRows, timeBlockRows, zoneRestrictionRows] = await Promise.all([
+  const [overrideRows, visitTypeRows, bookedRows, scheduleBlockRows, timeBlockRows] = await Promise.all([
     sql`SELECT is_available, start_time, end_time FROM availability_overrides WHERE provider_id = ${providerId}::uuid AND date = ${date}::date LIMIT 1`,
     visit_type
       ? sql`SELECT is_active, start_time, end_time FROM visit_type_availability WHERE provider_id = ${providerId}::uuid AND visit_type = ${visit_type} LIMIT 1`
@@ -55,32 +55,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 AND start_date <= ${date}::date
                 AND end_date   >= ${date}::date)
           )`,
-    // Two kinds of time_blocks to honor:
-    //   1) Date-specific: date column matches the booking date.
-    //   2) Structured recurring: days_of_week array contains the booking
-    //      date's day-of-week (0=Sun..6=Sat). The EXTRACT(DOW ...) call
-    //      operates on the date column and returns the same 0..6 range.
-    //      Old free-text recurring rows (days / time_range text, no
-    //      days_of_week) are skipped by design — they were never parseable
-    //      and the Availability UI now flags them as "not enforced".
     sql`SELECT start_time::text AS start_time, end_time::text AS end_time
         FROM time_blocks
         WHERE provider_id = ${providerId}::uuid
-          AND start_time IS NOT NULL AND end_time IS NOT NULL
-          AND (
-            date = ${date}::date
-            OR (days_of_week IS NOT NULL
-                AND EXTRACT(DOW FROM ${date}::date)::int = ANY(days_of_week))
-          )`,
-    // zone_restrictions: provider-level "In zone X I only see patients
-    // between H1 and H2." Only consulted when the parent has told us
-    // what zone this booking is for (in-home visits). Tele visits don't
-    // pass a zone so this read returns empty and has no effect.
-    zone
-      ? sql`SELECT start_time::text AS start_time, end_time::text AS end_time
-            FROM zone_restrictions
-            WHERE provider_id = ${providerId}::uuid AND zone = ${zone}`
-      : Promise.resolve([]),
+          AND date = ${date}::date
+          AND start_time IS NOT NULL AND end_time IS NOT NULL`,
   ])
 
   // Existing appointments — already-booked windows.
@@ -115,22 +94,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (end > start) {
       bookedSlots.push({ time: minToHms(start), duration: end - start })
     }
-  }
-
-  // zone_restrictions → inverse windows get folded into bookedSlots.
-  // If a provider says "In Fort Mill I only work 8:00–12:00," every
-  // hour OUTSIDE that window on a Fort Mill booking must appear as
-  // booked. We emit two booked windows: midnight → start, and end →
-  // midnight-the-next-day. Multiple rows for the same zone narrow
-  // further (every restriction row must be inside, so we add the
-  // outside-of-each-row window for each). Sara 2026-12-16.
-  for (const zr of zoneRestrictionRows as Array<{ start_time: string | null; end_time: string | null }>) {
-    if (!zr.start_time || !zr.end_time) continue
-    const rStart = hmsToMin(zr.start_time)
-    const rEnd = hmsToMin(zr.end_time)
-    if (rEnd <= rStart) continue
-    if (rStart > 0) bookedSlots.push({ time: '00:00', duration: rStart })
-    if (rEnd < 24 * 60) bookedSlots.push({ time: minToHms(rEnd), duration: 24 * 60 - rEnd })
   }
 
   res.json({

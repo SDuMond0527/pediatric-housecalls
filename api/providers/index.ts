@@ -82,57 +82,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (zone && !role && !name && !names) {
-    // Optional visit_type filter. Semantics: a provider is excluded ONLY
-    // when they have an explicit visit_type_availability row with
-    // is_active=false for this visit type. Missing rows default to
-    // active — matches the appointments POST handler (c794fca) which
-    // rejects only on explicit is_active=false. Earlier version used
-    // EXISTS(is_active=true), which wrongly excluded providers who had
-    // never opened the Availability page for the type → made zones
-    // look CMA-only. Sara 2026-12-16 fix-forward on eeda01b.
-    const visitType = String((req.query.visit_type as string | undefined) ?? '').trim() || null
     const rows = await sql`
       SELECT p.* FROM providers p
-      WHERE p.is_active = true
-        AND p.role != 'admin'
-        AND ${zone} = ANY(p.zones)
-        AND p.practice_id = ${practiceId}::uuid
-        AND (
-          ${visitType}::text IS NULL
-          OR NOT EXISTS (
-            SELECT 1 FROM visit_type_availability vta
-            WHERE vta.provider_id = p.id
-              AND vta.visit_type = ${visitType}
-              AND vta.is_active = false
-          )
-        )
+      WHERE p.is_active = true AND p.role != 'admin' AND ${zone} = ANY(p.zones) AND p.practice_id = ${practiceId}::uuid
       ORDER BY p.name`
     return res.json(rows)
   }
 
   if (state && !role && !name && !names) {
-    // Optional visit_type filter — exclude providers who have EXPLICITLY
-    // toggled this visit type OFF. Semantics: missing visit_type_availability
-    // row → active (default). Only an is_active=false row counts as off.
-    // Matches the appointments POST handler. Original c794fca used
-    // EXISTS(is_active=true) which wrongly excluded providers with no
-    // row at all — Sara 2026-12-16 fix-forward.
-    const visitType = String((req.query.visit_type as string | undefined) ?? '').trim() || null
     const rows = await sql`
       SELECT * FROM providers
-      WHERE is_active = true
-        AND role IN ('MD', 'PNP')
-        AND ${state} = ANY(states)
-        AND practice_id = ${practiceId}::uuid
-        AND (
-          ${visitType}::text IS NULL
-          OR NOT EXISTS (
-            SELECT 1 FROM visit_type_availability vta
-            WHERE vta.provider_id = providers.id
-              AND vta.visit_type = ${visitType}
-              AND vta.is_active = false
-          )
-        )
+      WHERE is_active = true AND role IN ('MD', 'PNP') AND ${state} = ANY(states) AND practice_id = ${practiceId}::uuid
       ORDER BY name`
     return res.json(rows)
   }

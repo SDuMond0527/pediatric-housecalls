@@ -424,8 +424,7 @@ export function Today() {
       getScheduleBlocks({ provider_id: provider.id, date_gte: gte, date_lte: lte }).catch(() => []),
     ])
     setWeekAppts((appts ?? []) as any[])
-    const filteredBlks = ((blks ?? []) as any[]).filter(b => !b.reason || !String(b.reason).startsWith('appt:'))
-    setWeekBlocks(filteredBlks)
+    setWeekBlocks((blks ?? []) as any[])
     // Fetch child names for every appointment in one shot for label rendering.
     const childIds = Array.from(new Set(((appts ?? []) as any[]).map(a => a.child_id).filter(Boolean))) as string[]
     if (childIds.length) {
@@ -444,8 +443,7 @@ export function Today() {
   async function fetchBlocks() {
     if (!provider) return
     const data = await getScheduleBlocks({ provider_id: provider.id, date: viewDate })
-    const filtered = (data ?? []).filter((b: any) => !b.reason || !String(b.reason).startsWith('appt:'))
-    setBlocks(filtered as ScheduleBlock[])
+    setBlocks((data ?? []) as ScheduleBlock[])
   }
 
   useEffect(() => {

@@ -349,8 +349,7 @@ export function AdminSchedule() {
       getScheduleBlocks(blockParams).catch(() => []),
     ])
     setWeekAppts((appts ?? []) as any[])
-    const filteredBlks = ((blks ?? []) as any[]).filter(b => !b.reason || !String(b.reason).startsWith('appt:'))
-    setWeekBlocks(filteredBlks)
+    setWeekBlocks((blks ?? []) as any[])
     const childIds = Array.from(new Set(((appts ?? []) as any[]).map(a => a.child_id).filter(Boolean))) as string[]
     if (childIds.length) {
       const rows = await getChildrenByIds(childIds).catch(() => [] as any[])

@@ -74,29 +74,6 @@ async function createAppointmentCore(
     }
   }
 
-  // Provider-offers-this-visit-type gate. Reject if the chosen
-  // provider has a visit_type_availability row for this visit type
-  // with is_active=false — that's the provider saying "I don't do
-  // this visit type right now." Unoverridable by allow_overlap
-  // because that override is for schedule conflicts, not visit-type
-  // eligibility. Sara 2026-12-16: Sara Schaefer had Video telemedicine
-  // toggled off but two patients still booked tele visits because
-  // getProvidersByState showed her AND the booking POST had no gate.
-  if (visit_type) {
-    const [vta] = await sql`
-      SELECT is_active FROM visit_type_availability
-      WHERE provider_id = ${provider_id}::uuid AND visit_type = ${visit_type}
-      LIMIT 1`
-    if (vta && (vta as any).is_active === false) {
-      return {
-        primary: null,
-        secondary: null,
-        error: `This provider doesn't offer ${visit_type} right now. Please choose a different provider or visit type.`,
-        errorCode: 'visit_type_not_offered',
-      }
-    }
-  }
-
   // Overlap + block checks. Split into two sections so the admin
   // override (allow_overlap=true) can still intentionally double-book
   // a time slot — BUT can never override a block the provider set.
@@ -165,59 +142,20 @@ async function createAppointmentCore(
     }
   }
 
-  // time_blocks covers two row shapes:
-  //   1) Date-specific: date column matches the booking date.
-  //   2) Structured recurring: days_of_week array contains the booking
-  //      date's day-of-week (0=Sun..6=Sat). Rows that only carry the
-  //      legacy free-text days / time_range columns (no days_of_week)
-  //      are intentionally skipped — the Availability UI flags those
-  //      as "Not enforced — re-add" so the provider reauthors them in
-  //      the structured picker. Sara 2026-12-16.
+  // Date-specific time_blocks. Recurring rows (days text, time_range
+  // text) are unstructured and not parsed here — tracked as follow-up.
   const timeBlocks = await sql`
     SELECT label, start_time::text AS start_time, end_time::text AS end_time
     FROM time_blocks
     WHERE provider_id = ${provider_id}::uuid
-      AND start_time IS NOT NULL AND end_time IS NOT NULL
-      AND (
-        date = ${scheduled_date}::date
-        OR (days_of_week IS NOT NULL
-            AND EXTRACT(DOW FROM ${scheduled_date}::date)::int = ANY(days_of_week))
-      )`
+      AND date = ${scheduled_date}::date
+      AND start_time IS NOT NULL AND end_time IS NOT NULL`
   for (const tb of timeBlocks as Array<{ label: string | null; start_time: string; end_time: string }>) {
     const tbStart = hmsToMin(tb.start_time)
     const tbEnd = hmsToMin(tb.end_time)
     if (newStart < tbEnd && newEnd > tbStart) {
       const labelStr = tb.label ? ` (${tb.label})` : ''
       return { primary: null, secondary: null, error: `This time falls inside a block on this provider's schedule${labelStr}. Delete the block first or choose a different time.`, errorCode: 'blocked' }
-    }
-  }
-
-  // 4) zone_restrictions. "In zone X this provider only sees patients
-  //    between H1 and H2." Same unoverridable class as blocks — it's a
-  //    provider-authored working-hours declaration for a specific zone.
-  //    Only enforced when the booking carries a zone (in-home visits).
-  //    Tele visits send no zone so this check is a no-op for them.
-  //    Sara 2026-12-16: the Availability page has written to this table
-  //    for months but no booking path ever read it, so providers who
-  //    set "Charlotte: 8a–noon" were still being booked at 3p.
-  if (zone) {
-    const zoneRestrictions = await sql`
-      SELECT start_time::text AS start_time, end_time::text AS end_time
-      FROM zone_restrictions
-      WHERE provider_id = ${provider_id}::uuid AND zone = ${zone}`
-    for (const zr of zoneRestrictions as Array<{ start_time: string | null; end_time: string | null }>) {
-      if (!zr.start_time || !zr.end_time) continue
-      const zrStart = hmsToMin(zr.start_time)
-      const zrEnd = hmsToMin(zr.end_time)
-      if (zrEnd <= zrStart) continue
-      if (newStart < zrStart || newEnd > zrEnd) {
-        return {
-          primary: null,
-          secondary: null,
-          error: `This provider only sees patients in ${zone} between ${zr.start_time} and ${zr.end_time}. Please pick a time inside that window or choose a different provider.`,
-          errorCode: 'zone_restricted',
-        }
-      }
     }
   }
   if (DUAL_VISIT_TYPES.includes(visit_type)) {
