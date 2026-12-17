@@ -2276,7 +2276,7 @@ export function Today() {
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
               <Button variant="secondary" disabled={!addForm.date || !(addForm.time === '__custom__' ? addCustomTime : addForm.time) || addSubmitting} loading={addSubmittingSkip} onClick={() => submitAdd(true)}>
-                Skip notifications
+                Add to schedule but skip notifications
               </Button>
               <Button variant="teal" className="flex-1" disabled={!addForm.date || !(addForm.time === '__custom__' ? addCustomTime : addForm.time) || addSubmittingSkip} loading={addSubmitting} onClick={() => submitAdd(false)}>
                 <CheckCircle2 size={14} /> Add to schedule
