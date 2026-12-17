@@ -50,6 +50,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const practiceId = providerRows[0].practice_id as string
 
   if (req.method === 'GET') {
+    // Hide appointment-mirror rows (reason='appt:<uuid>') from every read
+    // path that feeds a UI. Those are internal bookkeeping written by the
+    // appointment-create paths so the overlap check has one unified place
+    // to look (c613e11, 2026-12-14). They are NOT user-authored blocks;
+    // surfacing them paints a duplicate orange "Schedule blocked" banner
+    // over every real appointment on Today.tsx / AdminSchedule.tsx.
+    // The booking-check reader is unaffected — it queries the table
+    // directly and already skips 'appt:%' rows.
     const { provider_id, date, date_gte, date_lte } = req.query as Record<string, string>
     let rows: unknown[]
     if (provider_id && date_gte && date_lte) {
@@ -57,6 +65,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         SELECT * FROM schedule_blocks
         WHERE provider_id = ${provider_id}::uuid
           AND practice_id = ${practiceId}::uuid
+          AND (reason IS NULL OR reason NOT LIKE 'appt:%')
           AND start_date <= ${date_lte}::date
           AND end_date   >= ${date_gte}::date
         ORDER BY start_date, start_time`
@@ -65,6 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       rows = await sql`
         SELECT * FROM schedule_blocks
         WHERE practice_id = ${practiceId}::uuid
+          AND (reason IS NULL OR reason NOT LIKE 'appt:%')
           AND start_date <= ${date_lte}::date
           AND end_date   >= ${date_gte}::date
         ORDER BY start_date, start_time`
@@ -73,6 +83,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         SELECT * FROM schedule_blocks
         WHERE provider_id = ${provider_id}::uuid
           AND practice_id = ${practiceId}::uuid
+          AND (reason IS NULL OR reason NOT LIKE 'appt:%')
           AND start_date <= ${date}::date
           AND end_date   >= ${date}::date
         ORDER BY start_time`

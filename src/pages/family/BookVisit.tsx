@@ -571,7 +571,12 @@ export function BookVisit() {
     if (isTele) {
       if (!booking.state) { setRegularZoneProviders([]); return }
       setProvidersLoading(true)
-      getProvidersByState(booking.state)
+      // Pass visit_type so the server also excludes providers whose
+      // visit_type_availability for this type is toggled off — fixes
+      // the Schaefer case where she had Video telemedicine off but
+      // was still showing up in the parent's picker because this
+      // endpoint only filtered on state + role. Sara 2026-12-16.
+      getProvidersByState(booking.state, booking.visitType)
         .then(providers => setRegularZoneProviders(
           providers.map((p: any) => ({
             name: p.name, role: p.role, initials: p.initials,
@@ -605,7 +610,10 @@ export function BookVisit() {
     } else if (!isIv) {
       const capturedZone = booking.zone
       fetches.push(
-        getProvidersByZone(capturedZone)
+        // Pass visit_type so the zone picker also excludes providers
+        // whose visit_type_availability for this type is toggled off —
+        // mirrors the state-branch fix in c794fca. Sara 2026-12-16.
+        getProvidersByZone(capturedZone, booking.visitType)
           .then(providers => setRegularZoneProviders(
             providers
               .filter((p: any) => p.role !== 'RN' && p.role !== 'CMA')
@@ -917,8 +925,10 @@ export function BookVisit() {
       return
     }
 
-    // Fetch this provider's scheduling data for the selected visit type (includes visitTypeAvail + bookedTimes)
-    const sched = await getSchedulingData(provRow.id, { date, visit_type: booking.visitType })
+    // Fetch this provider's scheduling data for the selected visit type (includes visitTypeAvail + bookedTimes).
+    // Pass zone so the server also folds any zone_restrictions ("In Fort Mill I only work 8-noon")
+    // into bookedSlots — tele visits send no zone and the restriction read is a no-op. Sara 2026-12-16.
+    const sched = await getSchedulingData(provRow.id, { date, visit_type: booking.visitType, ...(booking.zone ? { zone: booking.zone } : {}) })
     const vtaRow = sched?.visitTypeAvail
     // Intersect visit-type window with the day window — never let vta expand beyond the day's hours
     const vtaWindow = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
@@ -993,7 +1003,7 @@ export function BookVisit() {
         try {
           const dayWindow = await getProviderDayWindow(provRow.id, dateStr)
           if (!dayWindow) return null
-          const sched = await getSchedulingData(provRow.id, { date: dateStr, visit_type: visitType })
+          const sched = await getSchedulingData(provRow.id, { date: dateStr, visit_type: visitType, ...(booking.zone ? { zone: booking.zone } : {}) })
           const vtaRow = sched?.visitTypeAvail
           const vtaWindow = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
             ? { start: vtaRow.start_time as string, end: vtaRow.end_time as string }
@@ -1076,7 +1086,7 @@ export function BookVisit() {
       if (!provRow) return null
       const dayWindow = await getProviderDayWindow(provRow.id, date)
       if (!dayWindow) return null
-      const sched = await getSchedulingData(provRow.id, { date, visit_type: booking.visitType })
+      const sched = await getSchedulingData(provRow.id, { date, visit_type: booking.visitType, ...(booking.zone ? { zone: booking.zone } : {}) })
       const vtaRow = sched?.visitTypeAvail
       const vtaWindow2 = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
         ? { start: vtaRow.start_time as string, end: vtaRow.end_time as string }
@@ -1147,7 +1157,7 @@ export function BookVisit() {
       if (!provRow) return null
       const dayWindow = await getProviderDayWindow(provRow.id, date)
       if (!dayWindow) return null
-      const sched = await getSchedulingData(provRow.id, { date, visit_type: cmaVisitTypeKey })
+      const sched = await getSchedulingData(provRow.id, { date, visit_type: cmaVisitTypeKey, ...(zone ? { zone } : {}) })
       const vtaRow = sched?.visitTypeAvail
       const vtaWindow3 = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
         ? { start: vtaRow.start_time as string, end: vtaRow.end_time as string }
@@ -1183,7 +1193,7 @@ export function BookVisit() {
   // Sara 2026-10-06.
   async function findMdSickFallback(date: string, zone: string) {
     if (!date || !zone) return
-    const mdRows = await getProvidersByZone(zone).catch(() => [])
+    const mdRows = await getProvidersByZone(zone, 'In-home sick visit').catch(() => [])
     const mdFiltered = (mdRows ?? []).filter((p: any) => p.role !== 'RN' && p.role !== 'CMA')
     if (mdFiltered.length === 0) return
 
@@ -1205,7 +1215,7 @@ export function BookVisit() {
       if (!provRow) return null
       const dayWindow = await getProviderDayWindow(provRow.id, date)
       if (!dayWindow) return null
-      const sched = await getSchedulingData(provRow.id, { date, visit_type: sickVisitTypeKey })
+      const sched = await getSchedulingData(provRow.id, { date, visit_type: sickVisitTypeKey, ...(zone ? { zone } : {}) })
       const vtaRow = sched?.visitTypeAvail
       const vtaWindow = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
         ? { start: vtaRow.start_time as string, end: vtaRow.end_time as string }
@@ -1260,7 +1270,7 @@ export function BookVisit() {
           if (!provRow) return null
           const dayWindow = await getProviderDayWindow(provRow.id, dateStr)
           if (!dayWindow) return null
-          const sched = await getSchedulingData(provRow.id, { date: dateStr, visit_type: visitType })
+          const sched = await getSchedulingData(provRow.id, { date: dateStr, visit_type: visitType, ...(booking.zone ? { zone: booking.zone } : {}) })
           const vtaRow = sched?.visitTypeAvail
           const vtaWin = vtaRow?.is_active && vtaRow.start_time && vtaRow.end_time
             ? { start: vtaRow.start_time as string, end: vtaRow.end_time as string } : null
