@@ -1563,13 +1563,7 @@ export function EncounterNoteModal({ appointment, childId, providerId, onClose }
       const missing: string[] = []
       if (labs.rapid_strep.checked         && !codePresent('87880', 'SelfStre'))                        missing.push('Rapid strep — add 87880 (or SelfStre for self-pay)')
       if (labs.rapid_flu_covid.checked     && !codePresent('87812', 'SelfFluC'))                        missing.push('Rapid flu/COVID — add 87812 (or SelfFluC for self-pay)')
-      // Rapid Flu/RSV/COVID: there is no CPT that specifically covers
-      // the rapid Flu + RSV + COVID panel. We bill 87428 (rapid Flu +
-      // COVID, no RSV) in this scenario because it's the closest
-      // match. Prior suggestion was 87637 (molecular Flu/RSV/COVID) —
-      // wrong for a rapid antigen test and was generating incorrect
-      // guidance. Sara 2026-12-14.
-      if (labs.rapid_flu_rsv_covid.checked && !codePresent('87428', '87637', '87631', 'SelfFluRCC', 'SelfFluR')) missing.push('Rapid flu/RSV/COVID — add 87428 (or the self-pay equivalent)')
+      if (labs.rapid_flu_rsv_covid.checked && !codePresent('87812', '87637', '87631', 'SelfFluRCC', 'SelfFluR')) missing.push('Rapid flu/RSV/COVID — add 87812 (or the self-pay equivalent)')
       if (labs.urine_dipstick.checked      && !codePresent('81002', 'SLFUrine'))                        missing.push('Urine dipstick — add 81002 (or SLFUrine for self-pay)')
       if (labs.fingerstick_glucose.checked && !codePresent('82962', 'SelfGluc'))                        missing.push('Fingerstick glucose — add 82962 (or the self-pay equivalent)')
       if (missing.length > 0) {
