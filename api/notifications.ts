@@ -1251,6 +1251,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   <div style="background:#FAEEDA;border-radius:10px;padding:14px 16px;font-size:13px;color:#633806;">
     You'll receive a text and email the moment a provider picks up your request. No action is needed from you in the meantime.
   </div>
+  <div style="margin-top:24px;text-align:center;">
+    <a href="${PORTAL_URL}/api/waitlist/leave?id=${entry.id}" style="display:inline-block;background:#F1EFE8;color:#555;text-decoration:none;font-size:13px;font-weight:500;padding:10px 20px;border-radius:8px;border:1px solid #E8E8E4;">Remove me from the waitlist</a>
+  </div>
   ${pamBookingContactBlock()}
 </td></tr>
 </table></td></tr></table></body></html>`
