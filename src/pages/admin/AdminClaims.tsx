@@ -972,12 +972,14 @@ export function AdminClaims() {
     // active AND (biller hasn't marked resolved OR trigger arrived
     // AFTER she marked resolved), the claim belongs in Rework.
     const triggers: (string | null | undefined)[] = []
-    if ((c.status === 'pending_review' || c.status === 'error') && c.submitted_at) {
-      // Drop updated_at from the fallback: every write to the claim row
-      // bumps updated_at, including "Mark as worked" itself, which caused
-      // resolved claims to immediately reappear in Rework (Rhett Richmond
-      // 2026-09-30). Use only reopen or original submit as the trigger.
+    if (c.status === 'pending_review' && c.submitted_at) {
       triggers.push(c.reopened_at ?? c.submitted_at)
+    }
+    // Error claims belong in Rework regardless of submitted_at — Stedi can
+    // error before submitted_at is set, which previously made the claim
+    // invisible in every tab.
+    if (c.status === 'error') {
+      triggers.push(c.reopened_at ?? c.submitted_at ?? c.created_at)
     }
     if (c.status === 'submitted' && c.claim_rejection_at) {
       triggers.push(c.claim_rejection_at)
