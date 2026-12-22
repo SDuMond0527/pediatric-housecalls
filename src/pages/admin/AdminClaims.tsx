@@ -1774,6 +1774,12 @@ export function AdminClaims() {
                             <span className="font-semibold">Stedi rejection: </span>{stediError}
                           </div>
                         )}
+                        {tab === 'ready' && (c.cpt_codes ?? []).some((cp: any) => cp.code === '87880' || cp.code === '87812') && (
+                          <div className="bg-[#FEF3C7] border border-[#FDE68A] rounded-lg px-3 py-2.5 text-[12px] text-[#92400E] flex items-start gap-2">
+                            <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
+                            <span>Reminder: only link the ICD-10 codes to the test CPT codes that apply.</span>
+                          </div>
+                        )}
                         {/* 277 rejection banner (informational). "Mark handled"
                             flow was removed 2026-09-23 — see the Activity
                             section below to record what the biller did. */}
