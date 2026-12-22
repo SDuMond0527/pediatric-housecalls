@@ -6,6 +6,7 @@ export function AuthHelpFooter() {
         <a href="sms:+17043157697" className="text-[#7F77DD] font-medium hover:underline whitespace-nowrap">
           text 704-315-7697
         </a>
+        {' '}<span className="text-[#888]">(response times may vary, especially on weekends and holidays)</span>
       </p>
     </div>
   )
