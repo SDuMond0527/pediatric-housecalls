@@ -495,6 +495,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       await auditInsuranceEdit(sql, auth, practiceId, id, preAudit, row, INSURANCE_AUDIT_FIELDS)
       await auditStickyNoteEditIfAny(sql, auth, practiceId, id, b)
+
+      // Keep claims + patient_statements in sync with the child record.
+      // Non-fatal — the child update already committed.
+      try {
+        await sql`
+          UPDATE claims SET
+            patient_first_name = ${row.first_name ?? null},
+            patient_last_name  = ${row.last_name  ?? null},
+            patient_dob        = ${row.date_of_birth ?? null}::date
+          WHERE child_id = ${id}::uuid
+            AND practice_id = ${practiceId}::uuid`
+        await sql`
+          UPDATE patient_statements SET
+            patient_first_name = ${row.first_name ?? null},
+            patient_last_name  = ${row.last_name  ?? null}
+          WHERE claim_id IN (
+            SELECT id FROM claims WHERE child_id = ${id}::uuid AND practice_id = ${practiceId}::uuid
+          )`
+      } catch (e) {
+        console.error('[children PATCH] claim/statement sync failed (non-fatal):', e)
+      }
+
       return res.json(row)
     } catch (err: any) {
       return res.status(500).json({ error: err.message ?? String(err) })
