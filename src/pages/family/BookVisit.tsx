@@ -3635,9 +3635,12 @@ export function BookVisit() {
             <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={() => setWaitlistOpen(false)} />
             <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 max-h-[90vh] overflow-y-auto">
               <h2 className="font-display text-lg font-medium text-[#1A1A2E] mb-1">Join the waitlist</h2>
-              <p className="text-[13px] text-[#555] mb-5 leading-relaxed">
+              <p className="text-[13px] text-[#555] mb-3 leading-relaxed">
                 We'll notify you as soon as we have a provider available in <strong>{booking.zip}</strong>.
               </p>
+              <div className="bg-[#FEF3C7] border border-[#FDE68A] rounded-lg px-3 py-2.5 text-[12px] text-[#92400E] leading-relaxed mb-5">
+                During busy cold &amp; flu season and around the holidays, waitlist pickups can take longer than usual. If you haven't heard from us within a couple of business hours, please don't delay care — go ahead and make other arrangements. If you do, kindly remove yourself from the waitlist from your <Link to="/family/dashboard" className="font-medium underline" onClick={() => setWaitlistOpen(false)}>dashboard</Link>.
+              </div>
               <div className="space-y-4">
 
                 {hasProfiles ? (
