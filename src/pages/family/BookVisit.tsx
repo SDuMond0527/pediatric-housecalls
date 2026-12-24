@@ -2935,14 +2935,14 @@ export function BookVisit() {
               <div>
                 {(!booking.zone || waitlistZones.includes(booking.zone)) ? (
                   <>
-                    <p className="text-[14px] font-semibold text-[#633806]">We don't currently serve zip code {booking.zip}.</p>
+                    <p className="text-[14px] font-semibold text-[#633806]">We don't currently have anyone available in the {booking.zip} area.</p>
                     <p className="text-[13px] text-[#633806] mt-1 leading-relaxed">
-                      We're always expanding — join our waitlist and we'll contact you as soon as we have a provider in your area.
+                      Join our waitlist and we'll contact you as soon as we have a provider available in your area.
                     </p>
                   </>
                 ) : (
                   <>
-                    <p className="text-[14px] font-semibold text-[#633806]">We cover zip code {booking.zip}, but all of our providers are currently booked.</p>
+                    <p className="text-[14px] font-semibold text-[#633806]">We don't currently have any openings in the {booking.zip} area.</p>
                     <p className="text-[13px] text-[#633806] mt-1 leading-relaxed">
                       Join our waitlist in case an opening or cancellation occurs — we'll contact you the moment a slot frees up.
                     </p>
