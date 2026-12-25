@@ -1073,8 +1073,9 @@ export function AdminClaims() {
   const submittedClaims = visibleClaims.filter(c =>
     !isInRework(c) &&
     c.status === 'submitted' &&
-    // rework_resolved_at normally routes a claim to Completed, UNLESS
+    // ERA-received and rework-resolved claims route to Completed, UNLESS
     // the biller has explicitly overridden the status back to submitted.
+    (!c.era_received_at || c.manual_status_override) &&
     (!c.rework_resolved_at || c.manual_status_override))
   // Completed = actionable end-stage queue. Insurance claim with ERA
   // back but statement not yet sent (biller still owes an action —
