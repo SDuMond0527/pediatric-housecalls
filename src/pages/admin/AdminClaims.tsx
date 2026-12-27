@@ -1073,15 +1073,13 @@ export function AdminClaims() {
   const submittedClaims = visibleClaims.filter(c =>
     !isInRework(c) &&
     c.status === 'submitted' &&
+    !c.era_seen_at &&
     // rework_resolved_at normally routes a claim to Completed, UNLESS
     // the biller has explicitly overridden the status back to submitted.
     (!c.rework_resolved_at || c.manual_status_override))
-  // Completed = actionable end-stage queue. Insurance claim with ERA
-  // back but statement not yet sent (biller still owes an action —
-  // review the draft statement + send it, or write off). Once she
-  // sends the statement (or writes off), the claim exits via
-  // hasReachedTerminalState. Rework claims the biller marked done
-  // also live here until their statement is handled.
+  // Completed = actionable end-stage queue. ERA reviewed (era_seen_at set)
+  // or rework resolved. Once statement sent or written off, claim exits
+  // via hasReachedTerminalState.
   //
   // manual_status_override: when the biller has moved the claim out of
   // this tab via the dropdown, respect that — the raw status column
@@ -1090,7 +1088,7 @@ export function AdminClaims() {
   const completedClaims = visibleClaims.filter(c =>
     !isInRework(c) &&
     !c.manual_status_override &&
-    ((c.status === 'submitted' && !!c.era_received_at) ||
+    ((c.status === 'submitted' && !!c.era_seen_at) ||
      !!c.rework_resolved_at))
 
   // Top-right "Ready for biller only" counter — mirror the Ready for
