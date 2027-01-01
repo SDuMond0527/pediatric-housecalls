@@ -38,6 +38,9 @@ import { AiInquiry } from './pages/public/AiInquiry'
 import { AdminMarketing } from './pages/admin/AdminMarketing'
 import { AdminReferrals } from './pages/admin/AdminReferrals'
 import { AdminAgencies } from './pages/admin/AdminAgencies'
+import { AdminOutreach } from './pages/admin/AdminOutreach'
+import { AdminOutreachAccount } from './pages/admin/AdminOutreachAccount'
+import { AdminOutreachScorecard } from './pages/admin/AdminOutreachScorecard'
 import { AdminStudOptions } from './pages/admin/AdminStudOptions'
 import { MockupVisitPrep } from './pages/admin/MockupVisitPrep'
 import { ReferralIvFluids } from './pages/public/ReferralIvFluids'
@@ -227,6 +230,9 @@ export default function App() {
                 <Route path="marketing"  element={<AdminMarketing />} />
                 <Route path="referrals"  element={<FlagGuardedRoute flag="uses_booking_requests" redirectTo="/admin/analytics"><AdminReferrals /></FlagGuardedRoute>} />
                 <Route path="agencies"   element={<FlagGuardedRoute flag="uses_booking_requests" redirectTo="/admin/analytics"><AdminAgencies /></FlagGuardedRoute>} />
+                <Route path="outreach"              element={<FlagGuardedRoute flag="uses_outreach_tracker" redirectTo="/admin/analytics"><AdminOutreach /></FlagGuardedRoute>} />
+                <Route path="outreach/scorecard"    element={<FlagGuardedRoute flag="uses_outreach_tracker" redirectTo="/admin/analytics"><AdminOutreachScorecard /></FlagGuardedRoute>} />
+                <Route path="outreach/:id"          element={<FlagGuardedRoute flag="uses_outreach_tracker" redirectTo="/admin/analytics"><AdminOutreachAccount /></FlagGuardedRoute>} />
                 <Route path="stud-options" element={<FlagGuardedRoute flag="uses_ear_piercing" redirectTo="/admin/analytics"><AdminStudOptions /></FlagGuardedRoute>} />
                 <Route path="mockup-visit-prep" element={<MockupVisitPrep />} />
                 <Route path="pcps"       element={<AdminPcps />} />

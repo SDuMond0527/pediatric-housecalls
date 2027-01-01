@@ -88,6 +88,7 @@ const featureFlags = {
   // directory PHC uses for IV fluids referral sources. Solo practices
   // without agency relationships can hide it.
   uses_referral_partners:      z.boolean().default(true),
+  uses_outreach_tracker:       z.boolean().default(false),
 
   // Specialist directory — the outbound referral destinations ("people
   // you refer to"). PHC uses it for ped specialist handoffs. Adult-

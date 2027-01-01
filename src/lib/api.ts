@@ -2811,3 +2811,36 @@ export const updatePcp = (id: string, body: { name?: string; fax_number?: string
 
 export const getAllPcps = () =>
   apiFetch<any[]>('/api/pcps?all=true')
+
+// ── Outreach tracker ─────────────────────────────────────────────────────────
+
+export const getOutreachAccounts = () =>
+  apiFetch<any[]>('/api/outreach/accounts')
+
+export const createOutreachAccount = (body: Record<string, unknown>) =>
+  apiFetch<any>('/api/outreach/accounts', { method: 'POST', body: JSON.stringify(body) })
+
+export const getOutreachAccount = (id: string) =>
+  apiFetch<any>(`/api/outreach/accounts/${id}`)
+
+export const updateOutreachAccount = (id: string, body: Record<string, unknown>) =>
+  apiFetch<any>(`/api/outreach/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+
+export const getOutreachActivities = (accountId: string) =>
+  apiFetch<any[]>(`/api/outreach/activities?account_id=${accountId}`)
+
+export const createOutreachActivity = (body: Record<string, unknown>) =>
+  apiFetch<any>('/api/outreach/activities', { method: 'POST', body: JSON.stringify(body) })
+
+export const getTurnedAwayRequests = (params?: Record<string, string>) => {
+  const q = new URLSearchParams(params ?? {}).toString()
+  return apiFetch<any[]>(`/api/outreach/turned-away${q ? `?${q}` : ''}`)
+}
+
+export const createTurnedAwayRequest = (body: Record<string, unknown>) =>
+  apiFetch<any>('/api/outreach/turned-away', { method: 'POST', body: JSON.stringify(body) })
+
+export const getOutreachScorecard = (params?: Record<string, string>) => {
+  const q = new URLSearchParams(params ?? {}).toString()
+  return apiFetch<any>(`/api/outreach/scorecard${q ? `?${q}` : ''}`)
+}

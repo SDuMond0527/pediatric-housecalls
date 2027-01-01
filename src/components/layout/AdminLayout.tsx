@@ -1,6 +1,6 @@
 import { Outlet, useNavigate, NavLink } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { CalendarDays, Radio, Users, Settings, LogOut, Clock, BarChart2, FileBarChart, Receipt, Building2, Stethoscope, CalendarClock, Menu, X, ShieldCheck, FileText, BookOpen, DollarSign, Ban, Library, GraduationCap, CreditCard, Megaphone, Inbox, Gem, Sliders, Bot, Link as LinkIcon, PhoneCall, FlaskConical, Sparkles, Package } from 'lucide-react'
+import { CalendarDays, Radio, Users, Settings, LogOut, Clock, BarChart2, FileBarChart, Receipt, Building2, Stethoscope, CalendarClock, Menu, X, ShieldCheck, FileText, BookOpen, DollarSign, Ban, Library, GraduationCap, CreditCard, Megaphone, Inbox, Gem, Sliders, Bot, Link as LinkIcon, PhoneCall, FlaskConical, Sparkles, Package, Handshake, LayoutDashboard } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useSettings } from '../../contexts/PracticeSettingsContext'
 import type { PracticeSettings } from '../../lib/practiceSettings'
@@ -55,6 +55,8 @@ const NAV: NavItem[] = [
   { to: '/admin/handbook',      icon: Library,       label: 'All things PHC', flag: 'uses_handbook' },
   { to: '/admin/school-notes',  icon: GraduationCap, label: 'School notes' },
   { to: '/admin/audit-log',     icon: ShieldCheck,   label: 'Audit Log', flag: 'accepts_insurance' },
+  { to: '/admin/outreach',      icon: Handshake,     label: 'Outreach accounts', flag: 'uses_outreach_tracker' },
+  { to: '/admin/outreach/scorecard', icon: LayoutDashboard, label: 'Outreach scorecard', flag: 'uses_outreach_tracker' },
 ]
 
 function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eligibilityFailCount, supplyPendingCount, aiInboxCount, onNav }: { provider: any; signOut: () => void; eraCount: number; pendingWriteOffCount: number; eligibilityFailCount: number; supplyPendingCount: number; aiInboxCount: number; onNav?: () => void }) {
@@ -65,7 +67,12 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
   // route allowlist. They should ONLY see the handful of items they're
   // authorized for — not the full admin menu. Sara 2026-12-09.
   const isActualAdmin = !!(provider?.is_admin || provider?.is_super_admin)
-  const NON_ADMIN_VISIBLE = new Set(['/admin/ai-inbox'])
+  const isOutreach = !!(provider?.is_outreach)
+  const NON_ADMIN_VISIBLE = new Set([
+    '/admin/ai-inbox',
+    '/admin/outreach',
+    '/admin/outreach/scorecard',
+  ])
   const visibleNav = NAV.filter(item => !item.flag || settings[item.flag]).filter(item => {
     // Hide the admin Availability nav for solo practices — redundant
     // with the provider's own /availability page since there's only
@@ -80,7 +87,7 @@ function SidebarContent({ provider, signOut, eraCount, pendingWriteOffCount, eli
       <div className="px-5 py-5 border-b border-white/8 flex items-center justify-between">
         <div>
           <div className="font-display text-base font-medium text-white leading-snug">{provider?.practice_name || PRACTICE_NAME}</div>
-          <div className="text-[11px] text-white/40 mt-0.5">{isActualAdmin ? 'Admin portal' : 'Provider portal'}</div>
+          <div className="text-[11px] text-white/40 mt-0.5">{isActualAdmin ? 'Admin portal' : isOutreach ? 'Outreach' : 'Provider portal'}</div>
         </div>
         {onNav && (
           <button onClick={onNav} className="text-white/40 hover:text-white md:hidden">

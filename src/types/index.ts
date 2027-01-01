@@ -12,6 +12,7 @@ export interface Provider {
   is_active: boolean
   is_admin: boolean
   is_super_admin?: boolean
+  is_outreach?: boolean
   photo_url?: string | null
   greeting_name?: string | null
   practice_name?: string | null
