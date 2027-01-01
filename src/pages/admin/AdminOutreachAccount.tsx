@@ -20,8 +20,6 @@ export function AdminOutreachAccount() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { provider } = useAuth()
-  const isAdmin = !!(provider?.is_admin || provider?.is_super_admin)
-
   const [account, setAccount] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [copied, setCopied] = useState(false)

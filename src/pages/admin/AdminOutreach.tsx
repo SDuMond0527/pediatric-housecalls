@@ -7,7 +7,6 @@ import { getOutreachAccounts, createOutreachAccount, createTurnedAwayRequest } f
 const MARKETS = ['Charlotte','Raleigh','Leesburg/NOVA','Greenville (SC)','Charleston (SC)','Winston-Salem','Greensboro'] as const
 const TYPES = ['pediatric_office','urgent_care','school','daycare','ob_lactation','other'] as const
 const STATUSES = ['not_contacted','visited','interested','referring'] as const
-const ACTIVITY_TYPES = ['in_person','phone','email','other'] as const
 const TURNED_AWAY_REASONS = ['no_clinician','outside_service_area','under_weight_minimum','other'] as const
 
 const TYPE_LABELS: Record<string, string> = {
